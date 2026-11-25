@@ -46,6 +46,39 @@ internal static class Warper
             ty = tty;
         }
 
+        // Leinwand-Koordinaten (u, v) → Bildpunkt bei voller Auflösung; false hinter der Kamera, inside = im Bild
+        bool Source(double u, double v, out double sx, out double sy, out bool inside)
+        {
+            if (flat)
+            {
+                // Leinwand (Maßstab 1) → Bild: M⁻¹ · (P − T)
+                double qx = u / s - tx, qy = v / s - ty;
+                sx = ia * qx - ib * qy;
+                sy = ib * qx + ia * qy;
+                inside = sx >= 0 && sx <= w - 1 && sy >= 0 && sy <= h - 1;
+                return true;
+            }
+
+            Projections.Dir(proj, u / s, v / s, out var dx, out var dy, out var dz);
+            var ccx = rt.A00 * dx + rt.A01 * dy + rt.A02 * dz;
+            var ccy = rt.A10 * dx + rt.A11 * dy + rt.A12 * dz;
+            var ccz = rt.A20 * dx + rt.A21 * dy + rt.A22 * dz;
+            if (ccz <= 1e-6)
+            {
+                sx = sy = 0;
+                inside = false;
+                return false;
+            }
+
+            double xu = ccx / ccz, yu = ccy / ccz;
+            var r2 = xu * xu + yu * yu;
+            var fac = 1 + r2 * (k1 + r2 * k2);
+            sx = f * xu * fac + cx;
+            sy = f * yu * fac + cy;
+            inside = sx >= 0 && sx <= w - 1 && sy >= 0 && sy <= h - 1 && r2 < 4;
+            return true;
+        }
+
         const int strip = 256;
         var width = roi.Width;
         var options = new ParallelOptions { MaxDegreeOfParallelism = threads > 0 ? threads : WorkerThreads.Count };
@@ -107,43 +140,43 @@ internal static class Warper
                 double vBase = roi.Y + y0 + yy + lay.V0;
                 for (var x = 0; x < width; x++)
                 {
-                    double u = roi.X + x + lay.U0, v = vBase;
+                    double u0 = roi.X + x + lay.U0, v0 = vBase, u = u0, v = v0;
+                    var shifted = false;
                     if (dxArr is not null)
                     {
-                        u += dxArr[yy * width + x];
-                        v += dyArr![yy * width + x];
+                        var du = dxArr[yy * width + x];
+                        var dv = dyArr![yy * width + x];
+                        if (du != 0 || dv != 0)
+                        {
+                            u += du;
+                            v += dv;
+                            shifted = true;
+                        }
                     }
 
-                    double sx, sy;
-                    bool inside;
-                    if (flat)
+                    var front = Source(u, v, out var sx, out var sy, out var inside);
+                    if (!inside && shifted && Source(u0, v0, out _, out _, out var insideUnshifted) && insideUnshifted)
                     {
-                        // Leinwand (Maßstab 1) → Bild: M⁻¹ · (P − T)
-                        double qx = u / s - tx, qy = v / s - ty;
-                        sx = ia * qx - ib * qy;
-                        sy = ib * qx + ia * qy;
-                        inside = sx >= 0 && sx <= w - 1 && sy >= 0 && sy <= h - 1;
-                    }
-                    else
-                    {
-                        Projections.Dir(proj, u / s, v / s, out var dx, out var dy, out var dz);
-                        var ccx = rt.A00 * dx + rt.A01 * dy + rt.A02 * dz;
-                        var ccy = rt.A10 * dx + rt.A11 * dy + rt.A12 * dz;
-                        var ccz = rt.A20 * dx + rt.A21 * dy + rt.A22 * dz;
-                        if (ccz <= 1e-6)
+                        // Die Entgeisterung verschiebt nur Inhalt, die Deckung bleibt: lag der Punkt unverschoben im Bild, wird
+                        // die Probe an den Bildrand geklemmt statt eine Lücke zu reißen (0.5.50: ein 9 × 35-px-Loch am Boden
+                        // kostete „Gerade Kanten“ 570 Zeilen)
+                        if (!front)
                         {
-                            rx[x] = -1e4f;
-                            ry[x] = -1e4f;
-                            rm[x] = 0;
-                            continue;
+                            Source(u0, v0, out sx, out sy, out _);
                         }
 
-                        double xu = ccx / ccz, yu = ccy / ccz;
-                        var r2 = xu * xu + yu * yu;
-                        var fac = 1 + r2 * (k1 + r2 * k2);
-                        sx = f * xu * fac + cx;
-                        sy = f * yu * fac + cy;
-                        inside = sx >= 0 && sx <= w - 1 && sy >= 0 && sy <= h - 1 && r2 < 4;
+                        sx = Math.Clamp(sx, 0, w - 1);
+                        sy = Math.Clamp(sy, 0, h - 1);
+                        inside = true;
+                        front = true;
+                    }
+
+                    if (!front)
+                    {
+                        rx[x] = -1e4f;
+                        ry[x] = -1e4f;
+                        rm[x] = 0;
+                        continue;
                     }
 
                     double xs = (sx + 0.5) * srcScale - 0.5, ys = (sy + 0.5) * srcScale - 0.5;

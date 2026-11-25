@@ -54,11 +54,14 @@ internal sealed class PanoramaJobs : IDisposable
             notes.Add("retried:" + (attempts - 1));
         }
 
+        // Begründung des Vorschlags als Hinweis-Code („Warum dieser Vorschlag“, 0.5.50)
+        var suggested = PanoComposer.Suggest(_sources, best, out var reason);
+        notes.Add("suggest:" + reason);
         return new EstimateResult
         {
             Id = request.Id,
             Alignment = ToSpec(best, _sources),
-            SuggestedProjection = PanoComposer.Suggest(_sources, best),
+            SuggestedProjection = suggested,
             Notes = notes,
             Seconds = clock.Elapsed.TotalSeconds,
             PeakBytes = PeakBytes(),
@@ -175,7 +178,8 @@ internal sealed class PanoramaJobs : IDisposable
         PeakBytes = PeakBytes(),
     };
 
-    private static double Score(AlignmentOutcome a) => a.Problems.Count * 1e6 + (double.IsFinite(a.ResidualMedianPx) ? a.ResidualMedianPx : 1e5);
+    /// <summary>Kleiner ist besser: Probleme zuerst, dann ausgelassene unsichere Bilder, dann der Restfehler.</summary>
+    private static double Score(AlignmentOutcome a) => a.Problems.Count * 1e6 + a.Unplaced.Length * 1e3 + (double.IsFinite(a.ResidualMedianPx) ? a.ResidualMedianPx : 1e5);
 
     /// <summary>Quellen lesen (parallel, höchstens 4 zugleich); <paramref name="only"/>: nur diese Stellen (Rendern), übrige leer.</summary>
     private static List<SourceImage> ReadSources(IReadOnlyList<SourceSpec> specs, int decodeEdge, Action<WorkerStep, int, int> progress, CancellationToken ct, HashSet<int>? only = null)
@@ -226,6 +230,7 @@ internal sealed class PanoramaJobs : IDisposable
             R = c.R.ToArray(),
         }).ToList(),
         Dropped = a.Dropped.Select(i => sources[i].Index).ToList(),
+        Unplaced = a.Unplaced.Select(i => sources[i].Index).ToList(),
         Is360 = a.Is360,
         UsedGimbal = a.UsedGimbal,
         ResidualMedianPx = a.ResidualMedianPx,
@@ -273,6 +278,7 @@ internal sealed class PanoramaJobs : IDisposable
         {
             Cameras = cams,
             Dropped = spec.Dropped.Where(byIndex.ContainsKey).Select(i => byIndex[i]).ToArray(),
+            Unplaced = (spec.Unplaced ?? []).Where(byIndex.ContainsKey).Select(i => byIndex[i]).ToArray(),
             Is360 = spec.Is360,
             UsedGimbal = spec.UsedGimbal,
             ResidualMedianPx = spec.ResidualMedianPx,

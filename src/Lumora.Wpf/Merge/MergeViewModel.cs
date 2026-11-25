@@ -653,7 +653,7 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
                 WhyLines.Add($"Ausrichtung schlägt „{MergeTexts.Projection(p.SuggestedProjection)}“ vor");
             }
 
-            foreach (var note in p.Notes.Where(n => n.Code is "gimbal" or "focal-estimated" or "photometric"))
+            foreach (var note in p.Notes.Where(n => n.Code is "gimbal" or "focal-estimated" or "photometric" || n.Code.StartsWith("suggest:", StringComparison.Ordinal)))
             {
                 WhyLines.Add(note.Text.TrimEnd('.'));
             }
@@ -1085,7 +1085,8 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
             Notes.Add(new MergeNoteItem("Nicht speicherbar — " + string.Join(" ", preview.Quality.Problems.Select(p => p.Text)) + " Andere Aufnahmeart oder Auswahl versuchen.", MergeNoteKind.Error));
         }
 
-        foreach (var note in preview.Notes.Where(n => n.Code is "sphere-not-closed" or "shift-unavailable" || n.Code.StartsWith("dropped", StringComparison.Ordinal)))
+        foreach (var note in preview.Notes.Where(n => n.Code is "sphere-not-closed" or "shift-unavailable" or "cylinder-clipped"
+                     || n.Code.StartsWith("dropped", StringComparison.Ordinal) || n.Code.StartsWith("unplaced", StringComparison.Ordinal)))
         {
             Notes.Add(new MergeNoteItem(note.Text, MergeNoteKind.Warning));
         }

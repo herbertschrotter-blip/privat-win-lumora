@@ -249,6 +249,12 @@ public sealed record AlignmentSpec
     /// <summary>Quellen (Index aus <see cref="SourceSpec.Index"/>), die nicht eingebunden werden konnten.</summary>
     public IReadOnlyList<int> Dropped { get; init; } = [];
 
+    /// <summary>
+    /// Teil von <see cref="Dropped"/>: Quellen, die überlappen, sich aber nicht sicher einsetzen ließen (kaum Treffer, z. B. nur
+    /// Himmel, oder widersprüchliche Paare) und deshalb ausgelassen statt falsch eingebaut sind (0.5.50).
+    /// </summary>
+    public IReadOnlyList<int> Unplaced { get; init; } = [];
+
     /// <summary>Die Bilder decken 360° rundum ab.</summary>
     public bool Is360 { get; init; }
 
@@ -372,7 +378,7 @@ public sealed record QualityCheck
 {
     public bool Passed { get; init; }
 
-    /// <summary>Gründe als Codes („residual“, „seams“, „crop-height“, „crop-size“, „images-dropped“, „tilted“).</summary>
+    /// <summary>Gründe als Codes („residual“, „seams“, „crop-height“, „crop-size“, „images-dropped“, „images-unplaced“, „tilted“, „misplaced“).</summary>
     public IReadOnlyList<string> Problems { get; init; } = [];
 
     public double ResidualMedianPx { get; init; }
@@ -381,6 +387,18 @@ public sealed record QualityCheck
 
     /// <summary>Median der Nahtgüte (NCC im texturierten Nahtband, 1 = deckungsgleich), NaN ohne Messung.</summary>
     public double SeamNcc { get; init; } = double.NaN;
+
+    /// <summary>Nahtgüte der schlechtesten Naht mit genug Textur (0.5.50), NaN ohne Messung.</summary>
+    public double WorstSeamNcc { get; init; } = double.NaN;
+
+    /// <summary>
+    /// Median-Transferfehler des schlechtesten Bildpaars in Prozent der Bilddiagonale (0.5.50; ab 4 % gilt es als falsch
+    /// platziert — „misplaced“), NaN ohne Messung (Ausrichtung aus dem Rezept).
+    /// </summary>
+    public double WorstPairPercent { get; init; } = double.NaN;
+
+    /// <summary>Überlappende Quellen, die sich nicht sicher einsetzen ließen und ausgelassen sind (0.5.50).</summary>
+    public int UnplacedImages { get; init; }
 
     /// <summary>Höhe des Zuschnitts quer zum Schwenk gegenüber der mittleren Bildhöhe (1 = eine Bildhöhe).</summary>
     public double CropHeightFraction { get; init; }

@@ -3,6 +3,50 @@
 Alle nennenswerten Änderungen an Lumora (bis 0.2.48 „PhotoViewer V3“). Format: `[Version] — Datum`, oberster Eintrag = aktuelle Version
 (Versionsquelle für das Commit-Profil in `CLAUDE.md`).
 
+## [0.5.50] — 2026-11-25
+
+### Imaging — Panorama: Handy-Schwenk mit zwei Reihen und voller Drehung (ADR-0078 Nachtrag 0.5.50)
+- **Befund aus dem ersten echten Test:** Ein Handy-Schwenk in zwei Reihen mit je voller Drehung (54 Hochformat-Fotos, obere
+  Reihe fast nur Himmel) ergab einen „Zylinder“ mit zerhackter Bergkette — Abschnitte stufenweise versetzt bzw. doppelt, Himmel
+  über die Hälfte, Boden gestreckt — und die Prüfung bestand. Ursache (belegt mit eigenen Treffern aller 1 431 Paare): Ohne
+  Gimbal glich die Kette ab 31 Bildern nur Nachbarn in Aufnahmereihenfolge ab; 149 von 257 echten Überlappungen (Nachbarreihe,
+  Schluss der Runde) fehlten, die obere Reihe hing nur an ihren Enden und lag falsch (Paare bis 326 px = 7 % der Diagonale
+  versetzt). Die Prüfung maß nur die verwendeten Paare (Median 3,4 px) und die Nahtgüte als Mittelwert. Derselbe Fehler steckte
+  in der Spike-Serie Handy-3 (46 Fotos, ebenfalls zwei Reihen): 7 Bilder falsch platziert — bisher als „Parallaxe“ gedeutet.
+- **Alle überlappenden Paare:** über 30 Bildern Nachbarn in Aufnahmereihenfolge plus ein grober Vorabgleich aller Paare
+  (300 stärkste Merkmale je Bild), danach Lückenschluss für Paare, die laut Ausrichtung überlappen, aber nie abgeglichen wurden —
+  die Runde schließt sich bei 360°, mehrere Reihen hängen überall zusammen. Ergebnis (Median über alle echten Paare / schlechtestes
+  Paar / Nahtgüte): neuer Fall 45,5 → 6,3 px / 326 → 67 px / 0,12 → 0,68; Handy-3 54,7 → 4,0 px / 283 → 127 px.
+- **Auslassen statt falsch einbauen:** Fotos, die sich nicht sicher einsetzen lassen (kaum Treffer, etwa nur Himmel, oder
+  widersprüchliche Paare), bleiben „nicht eingebunden“ mit Warnung statt an falscher Stelle zu landen; hält so ein Foto einen
+  größeren Teil des Panoramas zusammen, bleibt es drin und die Prüfung meldet es.
+- **Prüfung vor dem Speichern je Paar:** Transferfehler jedes abgeglichenen Paars mit den Kameras der Vorschau; sitzt ein Foto
+  falsch (≥ 2 Paare über 4 % der Diagonale), meldet sie „Einzelne Fotos sitzen an falscher Stelle …“ und sperrt Speichern
+  (der alte Stand beider Serien wäre gesperrt worden, der neue besteht). Neue Kennzahlen schlechtestes Paar, schlechteste Naht
+  (nur gemessen) und ausgelassene Fotos.
+- **Vorschlag:** volle Drehung → Kugel 360° (Streifen bzw. 2 : 1 nach der gemerkten Wahl), Zylinder nur bei einer flachen Reihe
+  (±45°); „Warum dieser Vorschlag“ nennt den Grund, z. B. „volle Drehung (360°) in zwei Reihen — deshalb Kugel 360°“.
+- **Zylinder von Hand** höchstens bis ±55° hoch (darüber stark gestreckt) mit Hinweis auf „Kugel 360°“; der Horizontstreifen
+  rückt bei steil nach oben geneigter Reihe so, dass der Horizont nicht unter der Mitte liegt (Drohnen-Streifen unverändert).
+- **Entgeisterung reißt keine Lücke mehr** (Fehler seit 0.5.46, beim Nachmessen gefunden): die Verschiebung schob Proben am
+  Bildrand aus dem Bild, ein 9 × 35-px-Loch kostete „Gerade Kanten“ 570 Zeilen — jetzt bleibt gedeckt, was ohne Verschiebung
+  gedeckt ist.
+- **Keine Rückschritte:** Handy-2 und Drohne-360-A gleiche Größe und Prüfung, praktisch pixelgleich (Handy-2: 60 Pixel weichen um
+  mehr als 8 ab — Entgeisterung am Rand; Drohne: keines; ohne diesen Fix Byte für Byte gleich), Handy-1 unverändert. Ausrichten
+  Handy-2 22 → 18 s (Abgleich mit bis zu zwölf Threads); der neue Fall 20 → 30 s, Kugel-Streifen 19 644 × 4 415 in 149 s / 4,0 GB.
+- **Tests:** `TwoRowPanoramaTests` mit erweitertem Generator (`SyntheticScene`, merkmalsarmer Himmel): zwei Reihen mit voller
+  Drehung — keine Brüche, leere Himmelsbilder ausgelassen, Vorschlag Kugel, Zylinder begrenzt; ein absichtlich verschobenes Bild
+  meldet die Prüfung (gegen 0.5.49 rot); Regeln der Prüfung (Fehlpaare, schwache Paare, Parallaxe). `StraightCropTests`:
+  Entgeisterung ohne Lücke (gegen 0.5.49 rot). Dazu Texte und Fenster („Warum dieser Vorschlag“, „nicht eingebunden“).
+
+### Offen
+- Die schlechteste Naht trennt nicht (auch gute Panoramen haben Nähte im Himmel mit NCC um 0) — sie wird nur gemessen.
+- Kugel 2 : 1 vom Handy: unter dem untersten Bild füllt Stufe 1 nur einfach (Streifen sichtbar), besseres Füllen steht aus.
+- Der Vorabgleich findet nicht jedes Paar (hier 34 erst über den Lückenschluss); bei sehr starker Drift sagt die Lage solche Paare
+  nicht voraus — solche Paare sieht auch die Prüfung nicht (eine stark verschobene Lage fängt „gekippt“).
+- Die Grenze 4 % liegt zwischen gemessener Nahbereich-Parallaxe (Nachbarpaare bis ≈ 3 %) und den Fehlplatzierungen (5–7 %);
+  noch stärkere Parallaxe könnte Speichern sperren.
+
 ## [0.5.49] — 2026-11-18
 
 ### Services + Wpf — Einstellungen › Zusammenfügen: gleichzeitiges Speichern

@@ -1093,3 +1093,105 @@ Entscheidungen, wo der Text oben offen war oder sich ändert:
    des Containers ablegen (PLAN Kap. 15) — ohne Registry- oder Systemeinstellung nicht abschaltbar.
 10. **Verfügbarkeit:** gemerkt wird nur „Programmdatei fehlt“ bzw. „OpenCV geladen“; ein einmaliger Startfehler wird beim
     nächsten Versuch neu geprüft (`MergeAvailability.Transient`) und sperrt das Menü nicht — das Fenster nennt den Grund.
+
+## Nachtrag 0.5.50 — Handy-Schwenk mit zwei Reihen (Claude; Befund aus Herberts erstem Test)
+
+**Fall:** Handy-Schwenk, zwei Reihen, jede eine volle Drehung, 54 Hochformat-Fotos (12 MP im 16 : 9-Format, EXIF-Drehung,
+Brennweite 26 mm KB), freihändig in knapp zwei Minuten; untere Reihe Boden und Horizont, obere Reihe überwiegend Himmel
+(Merkmale nur in einem schmalen Streifen am unteren Rand, dazu Wolken und Sonne). 0.5.49 schlug „Zylinder“ vor, ergab
+≈ 19 500 × 4 700 px und bestand die Prüfung; im Bild war die Bergkette in einer Hälfte stufenweise versetzt bzw. doppelt, der
+Himmel nahm über die Hälfte ein, der Boden wirkte gestreckt. Belegt mit einer Werkbank außerhalb des Repos
+(`werkzeuge\runs\handy54`): echter Hilfsprozess wie im Fenster, dazu eine **unabhängige Prüfung** — eigene SIFT-Treffer aller
+1 431 Bildpaare, Homographie je Paar (RANSAC), dann der Transferfehler, den die Kameras der Ausrichtung an diesen Treffern
+machen.
+
+**Ursachen**
+
+1. **Paar-Auswahl ohne Gimbal ab 31 Bildern:** nur Nachbarn in Aufnahmereihenfolge (Abstand ≤ 4, über das Ende). Von 257 echten
+   Überlappungen wurden **149 nie abgeglichen** — die Nachbarreihe (bis auf die Übergänge zwischen den Reihen und über das Ende)
+   und der Schluss jeder Runde. Die obere Reihe hing als lange Kette nur an ihren Enden; ihre Paare liegen in einem schmalen
+   Streifen (Rollen kaum bestimmt). Ergebnis: Die Paare zwischen den Reihen passten nicht — Median über alle echten Paare
+   45,5 px, schlechtestes Paar 326 px (7,0 % der Bilddiagonale), 128 Paare über 1 %. Derselbe Fehler steckte in der
+   Spike-Serie Handy-3 (46 Fotos, ebenfalls zwei Reihen, 113 von 197 Überlappungen nie abgeglichen, 54,7 px / 283 px) — Spike 20
+   hatte ihn als „Parallaxe-Streifen an einer Naht“ gedeutet.
+2. **Die Prüfung sah nur, was abgeglichen war:** Restfehler über die verwendeten Paare (Median 3,4 px — die Kette war in sich
+   stimmig), „gekippt“ zählte nie abgeglichene Paare nicht mit, Nahtgüte als Median über alle Nähte (0,09 > 0).
+3. **Vorschlag:** volle Drehung → Kugel erst ab ±60°; das Bild reichte +57°/−39° → „Zylinder“ in Mercator-Teilung (über ±45°):
+   oben bis zum Faktor 1,8 gestreckt, 62 % der Bildhöhe Himmel.
+4. **Nicht die Ursache:** Brennweite und Hochformat. Die EXIF-Drehung wird angewandt (Kameras 2 268 × 4 032); die 26 mm KB beziehen
+   sich auf den 4 : 3-Sensor — über die 16 : 9-Diagonale wären es 2 780 px, die Schätzung aus den Homographien (3 110 px) liegt
+   innerhalb ±25 % und gilt (= 26,7 mm KB auf dem vollen Sensor). Merkmalsarme Himmelsbilder: keines war ohne Treffer; sie lagen
+   falsch, weil ihre Nachbarreihe fehlte.
+
+**Entscheidungen**
+
+1. **Alle überlappenden Paare** (ohne Gimbal): bis 30 Bilder wie bisher alle Paare; darüber wie bisher die Nachbarn in
+   Aufnahmereihenfolge (Abstand ≤ 4) plus jedes Paar, das ein **grober Vorabgleich** verbindet (je Bild die 300 stärksten
+   Merkmale, Verhältnistest 0,8, Homographie mit ≥ 8 Inliern; ≈ 1 ms je Paar). Danach **Lückenschluss**: Paare, die laut
+   Ausrichtung ≥ 15 % überlappen und nie abgeglichen wurden, werden abgeglichen und mit ausgeglichen (bis zwei Runden; neue Paare
+   ziehen die Geometrie erst ohne Ausreißer-Suche zurecht; im Fall hier 34 Paare). So schließt sich die Runde bei 360°, und die Reihen hängen überall
+   zusammen — auch bei drei und mehr Reihen. Der Bündelausgleich nimmt je Paar wie bisher ≈ 300 Beobachtungen, ab 120 Paaren
+   weniger (höchstens 36 000); der Abgleich rechnet mit bis zu zwölf Threads statt höchstens sechs.
+2. **Auslassen statt falsch einbauen** (ohne Gimbal; mit Gimbal setzen die Winkel ein wie bisher): Ein Bild mit weniger als
+   20 Treffern in stimmigen Paaren (z. B. nur Himmel) oder mit mindestens zwei widersprüchlichen Paaren bzw. laut Lage stark
+   überlappenden Nachbarn ohne Treffer, die die stimmigen überwiegen, wird **nicht eingebunden** (`AlignmentSpec.Unplaced`,
+   Marke „nicht eingebunden“ im Filmstreifen, Warnung „n Foto(s) ließen sich nicht sicher einsetzen …“), danach wird neu
+   ausgeglichen; hielte ein ausgelassenes Bild zwei Teile zusammen, bleibt der größere. Fiele dabei außer dem Bild mehr als ein
+   Zehntel weg, bleibt es drin — dann meldet die Prüfung es, statt dass ein halbes Panorama verschwindet. Die Regel „sitzt
+   falsch“ der Prüfung (Punkt 3) lässt ein Bild hier immer aus; die Prüfung meldet es nur, wenn das nicht ging.
+3. **Prüfung je Paar** (`AlignmentCheck`; schärft Abnahme Nr. 7): Treffer-Stichproben aller abgeglichenen Paare (bis 40 je Paar,
+   volle Auflösung) und der Transferfehler mit genau den Kameras der Vorschau. Ein Paar ist **widersprüchlich** ab 4 % der
+   Bilddiagonale bei ≥ 20 Treffern; ein Bild **sitzt falsch** bei ≥ 2 widersprüchlichen Paaren, die die übrigen nicht
+   unterbieten → Problem `misplaced` („Einzelne Fotos sitzen an falscher Stelle …“), Speichern gesperrt, Wiederholung mit
+   anderem Startwert wie bei „gekippt“. Ein einzelnes Fehlpaar zwischen sonst stimmigen Bildern (Zufallstreffer, synthetisch und
+   bei Handy-2 gesehen) zählt nicht; Nachbarpaare mit Parallaxe im Nahbereich (Boden, Felsen in 1–3 m: bis ≈ 3 %) gelten als
+   stimmig; Paare mit großem Fehler, aber unter 20 Treffern zählen weder als Beleg noch als Stütze. Fehlen über ein Drittel der
+   Fotos überwiegend, weil sie sich nicht sicher einsetzen ließen, heißt der Grund `images-unplaced` statt `images-dropped`. Das
+   Rendern aus dem Rezept prüft den Paar-Fehler nicht erneut (das Rezept trägt keine Stichproben) — gespeichert wird nur eine
+   geprüfte Vorschau. Neue Kennzahlen in `QualityCheck`: `WorstPairPercent`, `WorstSeamNcc`, `UnplacedImages`. Die
+   **schlechteste Naht** wird gemessen, sperrt aber
+   nicht: Auch gute Ergebnisse haben Nähte im Himmel mit NCC um 0 (Handy-2 0,12, der neue Fall 0,01–0,10, der alte
+   −0,05/−0,07) — sie trennt nicht; der Paar-Fehler trennt (alt 5–7 %, neu höchstens 3 %, Grenze 4 %).
+4. **Vorschlag:** volle Drehung → **Kugel 360°** (Streifen bzw. 2 : 1 nach der gemerkten Wahl); Zylinder nur bei einer Reihe
+   innerhalb ±45°. Reihen = Bildmitten nach Neigung, neue Reihe ab einer Lücke über max(10°, ⅙ Bildhöhe) — die beiden Reihen
+   liegen hier nur ≈ 20° auseinander. „Warum dieser Vorschlag“ nennt den Grund (Hinweis-Code `suggest:…`, z. B. „volle Drehung
+   (360°) in zwei Reihen — deshalb Kugel 360°“).
+5. **Zylinder von Hand:** Höhe auf ±55° begrenzt (Mercator dort schon 1,7-fach gestreckt), Hinweis „… für mehr Höhe
+   „Kugel 360°“ wählen“, sobald der Zuschnitt die Grenze erreicht oder ein Foto ganz jenseits davon liegt (es fehlt dann).
+6. **Horizontstreifen:** wie bisher höchstens 80° hoch und oben beginnend; läge der Horizont darin unter der Mitte (steil nach
+   oben geneigte zweite Reihe), rückt das Fenster nach unten, bis er bei 42 % liegt. Die Drohnen-Streifen bleiben gleich. Im Fall
+   hier ist das voll gedeckte Band nur ≈ 77° hoch und bleibt ganz; dass der Himmel gut die Hälfte einnimmt, ist jetzt der
+   Aufnahmewinkel (obere Reihe ≈ +20°), keine Streckung mehr.
+7. **Entgeisterung reißt keine Lücke** (Befund beim Nachmessen, Fehler seit 0.5.46): Die Verschiebung der Entgeisterung schob
+   Proben am Bildrand aus dem Bild; die Deckung bekam bei voller Auflösung kleine Löcher (hier 9 × 35 px am Boden), und „Gerade
+   Kanten“ schnitt den Streifen um 570 Zeilen kürzer als die Vorschau versprach (19 644 × 3 848 statt × 4 415; ohne Entgeisterung
+   × 4 415). Jetzt bleibt gedeckt, was ohne Verschiebung gedeckt ist — die Probe wird an den Bildrand geklemmt (`Warper`).
+
+**Messwerte** (Herberts PC, Release, Hilfsprozess; ausrichten wie im Fenster, volle Auflösung aus dem Rezept wie „Als neue Datei
+speichern“, Farbe Standard; Bilder, `vergleich.jpg` und `kennzahlen.json` außerhalb des Repos in `werkzeuge\runs\handy54`;
+„unabhängig“ = eigene Treffer aller Paare, Median je Paar):
+
+| Serie | Stand | Vorschlag | unabhängig: Median über Paare / schlechtestes Paar / Paare > 1 % | Prüfung | Ergebnis volle Auflösung (Zeit / Spitze) | Nahtgüte |
+|---|---|---|---|---|---|---|
+| Zwei Reihen, 54 Fotos | 0.5.49 | Zylinder | 45,5 px / 326 px (7,0 %) / 128 | bestanden (Regel 0.5.50: 15 Bilder falsch platziert → gesperrt) | Zylinder 19 543 × 3 872 (152 s / 4,7 GB); Streifen 19 543 × 4 227 (130 s / 4,0 GB); 2 : 1 19 543 × 9 772 (286 s / 5,7 GB) | 0,12 |
+| Zwei Reihen, 54 Fotos | 0.5.50 | Kugel 360°, „zwei Reihen“ | 6,3 px / 67 px (1,4 %, Boden-Parallaxe) / 3 | bestanden, schlechtestes Paar 1,2 % | Streifen 19 644 × 4 415 (149 s / 4,0 GB); Zylinder 19 644 × 4 904 (180 s / 4,7 GB); 2 : 1 19 644 × 9 822 (267 s / 6,0 GB) | 0,68 |
+| Handy-3 (46, zwei Reihen) | 0.5.49 → 0.5.50 | Zylinder → Kugel 360°, „zwei Reihen“ | 54,7 → 4,0 px / 283 → 127 px (2,7 %, Felsen) / 104 → 6 | bestanden → bestanden (Regel 0.5.50 alt: 7 Bilder falsch) | nur Vorschau: 19 649 × 4 729 → 19 661 × 4 447 | 0,09 → 0,63 (Vorschau) |
+| Handy-2 (25) | 0.5.49 → 0.5.50 | Zylinder („Schwenk ≈ 259°“) | 5,7 px / ein Zufallspaar / 2 — unverändert | bestanden (schlechtestes Paar 3,0 %) | 13 892 × 5 069, gleiche Prüfung; 60 Pixel (0,0001 %) weichen um mehr als 8 ab (Entgeisterung am Rand); 55 → 43 s, Spitze 3,3 → 4,1 GB (schwankt je Lauf, 0.5.47: 4,2 GB) | 0,71 |
+| Drohne-360-A (26) | 0.5.49 → 0.5.50 | Kugel 360° (Gimbal) | 3,1 px / 33 px / 0 — unverändert | bestanden | 27 182 × 6 172, kein Pixel weicht um mehr als 8 ab; 101 → 84 s / 5,5 → 5,4 GB | 0,88 |
+| Handy-1 (11, zwei Reihen quer) | 0.5.49 → 0.5.50 | Zylinder („Schwenk ≈ 180°“) | 4,9 px / 118 px / 2 — unverändert | bestanden (2,5 %) | nur Vorschau: 8 630 × 2 662, gleich | 0,47 |
+
+Ausrichten direkt hintereinander gemessen: zwei Reihen 20 → 30 s (mehr Paare, Lückenschluss; Spitze 1,7 → 1,6 GB), Handy-2
+22 → 18 s (Abgleich mit bis zu zwölf Threads). Vor dem Fix Nr. 7 waren Handy-2 und Drohne Byte für Byte gleich. Farbe und
+Kontrast: Handy-2 und Drohne unverändert (L* Std 19,7 bzw. 19,0, C* 34,0 bzw. 31,8); der neue Fall als Streifen L* Std
+16,8 → 18,2, C* 39,2 → 39,7. Beim 2 : 1-Bild füllt Stufe 1 den Nadir wie bisher nur einfach (Spalte fortsetzen); beim Handy
+fehlt unter −55° Bild, dort sind Streifen sichtbar — die bessere Füllung (Inpainting, Punkt 6) steht weiter aus.
+
+**Tests** (`TwoRowPanoramaTests`, Generator `SyntheticScene` mit merkmalsarmem Himmel): zwei Reihen (14 + 18 Hochformat-Bilder,
+freihändig ±2°) plus zwei Bilder in den leeren Himmel — jedes eingebundene Bild sitzt auf < 0,75° genau, die beiden leeren
+werden ausgelassen, Vorschlag Kugel 360° mit „full-turn:2“, Zylinder von Hand begrenzt; ein um 6° verschobenes Bild der oberen
+Reihe meldet die Prüfung als `misplaced` (nur dieses Bild), unverfälscht besteht sie. Gegen die Kette von 0.5.49 sind beide rot:
+Vorschlag „Zylinder“; das verschobene Bild besteht die alte Prüfung (Nahtgüte 0,99, Zuschnitt 1,09 Bildhöhen). Die synthetische
+Szene driftet mit der alten Paar-Auswahl nicht (≤ 0,16° — saubere Treffer ohne Parallaxe); den Geometriefehler belegt der echte
+Fall oben. Regeln der Prüfung (Fehlpaar, schwache Paare, Parallaxe bis ≈ 3 %) als reine Logik; `StraightCropTests`: die
+Entgeisterung macht kein gedecktes Pixel ungedeckt (gegen 0.5.49 rot: 7 071 Löcher). Dazu Texte (`MergeBuildingBlocksTests`) und
+das Fenster (`MergeUiTests`: Begründung in „Warum dieser Vorschlag“, Marke „nicht eingebunden“, Warnung).

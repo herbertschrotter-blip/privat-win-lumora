@@ -196,6 +196,26 @@ public sealed class MergeUiTests : IDisposable
     });
 
     [Fact]
+    public Task Warum_dieser_Vorschlag_nennt_den_Grund_und_unsicher_platzierte_Fotos_sind_nicht_eingebunden() => OnUiAsync(async () =>
+    {
+        // ADR-0078 Nachtrag 0.5.50: Begründung aus der Ausrichtung, ausgelassene Fotos mit Marke und Warnung
+        var service = new FakeMergeService(_root)
+        {
+            Sources = [Source(1, 0, 0), Source(2, 1, 2), Source(3, 2, 4)],
+            PreviewNotes = [MergeTexts.Note("suggest:full-turn:2")!, MergeTexts.Note("unplaced:1")!],
+            Dropped = [3],
+        };
+        await using var vm = new MergeViewModel(service, new MergeStart([1, 2, 3]));
+        await vm.LoadAsync();
+        await WaitUntilAsync(() => vm.Preview is not null);
+
+        vm.WhyLines.Should().Contain("volle Drehung (360°) in zwei Reihen — deshalb Kugel 360°");
+        vm.Notes.Should().Contain(n => n.Kind == MergeNoteKind.Warning && n.Text.StartsWith("1 Foto(s) ließen sich nicht sicher einsetzen", StringComparison.Ordinal));
+        vm.Sources.Single(s => s.FileId == 3).Mark.Should().Be(MergeTexts.NotIncluded);
+        vm.Sources.Single(s => s.FileId == 1).Mark.Should().BeEmpty();
+    });
+
+    [Fact]
     public Task Speichern_zeigt_Fertig_Ansicht_mit_Kennzeichnung_Album_und_Rueckgaengig() => OnUiAsync(async () =>
     {
         var service = new FakeMergeService(_root) { Sources = [Source(1, 0, 0), Source(2, 1, 2), Source(3, 2, 4)] };
@@ -728,6 +748,11 @@ public sealed class MergeUiTests : IDisposable
 
         public bool Passed { get; set; } = true;
 
+        /// <summary>Hinweise und ausgelassene Fotos der Vorschau (0.5.50: Begründung des Vorschlags, „nicht eingebunden“).</summary>
+        public IReadOnlyList<MergeNote> PreviewNotes { get; set; } = [];
+
+        public IReadOnlyList<int> Dropped { get; set; } = [];
+
         public bool HoldSave { get; set; }
 
         public List<FakeSession> Sessions { get; } = [];
@@ -908,7 +933,7 @@ public sealed class MergeUiTests : IDisposable
                 ? new MergeQuality(true, [], 0.5, 0.8, 1.2, Request.FileIds.Count, Request.FileIds.Count)
                 : new MergeQuality(false, [MergeTexts.Problem("tilted")], 3, 0.1, 0.3, Request.FileIds.Count, Request.FileIds.Count);
             var projection = options.Projection == PanoramaProjection.Auto ? PanoramaProjection.Cylindrical : options.Projection;
-            Current = new MergePreview(path, 100, 50, 2000, 800, projection, PanoramaProjection.Cylindrical, options.SphereForm ?? MergeSphereForm.Band, quality, [], [], TimeSpan.FromSeconds(1.5), frame);
+            Current = new MergePreview(path, 100, 50, 2000, 800, projection, PanoramaProjection.Cylindrical, options.SphereForm ?? MergeSphereForm.Band, quality, owner.PreviewNotes, owner.Dropped, TimeSpan.FromSeconds(1.5), frame);
             return Current;
         }
     }

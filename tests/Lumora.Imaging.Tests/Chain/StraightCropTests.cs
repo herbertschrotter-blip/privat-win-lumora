@@ -115,6 +115,31 @@ public sealed class StraightCropTests : IDisposable
         (kept.Width * kept.Height).Should().BeGreaterThan(600 * 400 * 8 / 10, "zwei Pixel kosten nur schmale Streifen");
     }
 
+    [Fact]
+    public void Entgeisterung_reisst_keine_Luecke_in_die_Deckung()
+    {
+        // 0.5.50: Die Verschiebung der Entgeisterung schob Proben am Bildrand aus dem Bild — die Deckung bekam ein Loch, und
+        // „Gerade Kanten“ schnitt ein Panorama um 570 Zeilen kürzer. Jetzt bleibt gedeckt, was ohne Verschiebung gedeckt ist.
+        using var src = new Mat(300, 400, MatType.CV_8UC3, new Scalar(90, 120, 150));
+        var cam = new PanoCamera { Source = 0, Size = new Size(400, 300), F = 500, R = M3.I };
+        var lay = new PanoLayout { S = 500, C = 1, U0 = -200, V0 = -150, W = 400, H = 300 };
+        var roi = new Rect(0, 0, 400, 300);
+        using var flow = new Mat(300, 400, MatType.CV_32FC2, new Scalar(12, 9));
+        using var patch = new FlowPatch { Canvas = roi, Flow = flow.Clone(), Scale = 1 };
+        var (plain, plainMask) = Warper.Warp(src, 1, cam, lay, roi, Proj.Plane, InterpolationFlags.Linear);
+        var (moved, movedMask) = Warper.Warp(src, 1, cam, lay, roi, Proj.Plane, InterpolationFlags.Linear, [patch]);
+        using (plain)
+        using (plainMask)
+        using (moved)
+        using (movedMask)
+        using (var holes = new Mat())
+        {
+            Cv2.Compare(plainMask, movedMask, holes, CmpTypes.GT);
+            Cv2.CountNonZero(plainMask).Should().BeGreaterThan(100_000);
+            Cv2.CountNonZero(holes).Should().Be(0, "die Verschiebung darf keine gedeckten Pixel ungedeckt machen");
+        }
+    }
+
     public void Dispose()
     {
         try

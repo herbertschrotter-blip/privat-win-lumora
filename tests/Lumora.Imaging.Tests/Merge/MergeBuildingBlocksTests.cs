@@ -62,6 +62,22 @@ public sealed class MergeBuildingBlocksTests
     }
 
     [Fact]
+    public void Begruendung_des_Vorschlags_ausgelassene_Fotos_und_Fehlplatzierung_als_Satz()
+    {
+        // ADR-0078 Nachtrag 0.5.50
+        MergeTexts.Note("suggest:full-turn:2")!.Text.Should().Be("volle Drehung (360°) in zwei Reihen — deshalb Kugel 360°");
+        MergeTexts.Note("suggest:full-turn:1")!.Text.Should().Contain("Kugel 360°");
+        MergeTexts.Note("suggest:full-turn-flat")!.Text.Should().Contain("Zylinder");
+        MergeTexts.Note("suggest:wide:282")!.Text.Should().Contain("282°").And.Contain("Zylinder");
+        MergeTexts.Note("suggest:gimbal").Should().BeNull("bei Gimbal steht schon der Hinweis „Gimbal-Winkel …“");
+        MergeTexts.Note("unplaced:2")!.Text.Should().StartWith("2 Foto(s) ließen sich nicht sicher einsetzen");
+        MergeTexts.Note("cylinder-clipped")!.Text.Should().Contain("±55°").And.Contain("Kugel 360°");
+        MergeTexts.Problem("misplaced").Text.Should().Contain("falscher Stelle");
+        MergeTexts.Problem("images-unplaced").Text.Should().Contain("nicht sicher einsetzen");
+        MergeTexts.Note("pairs-added:12").Should().BeNull("technischer Code");
+    }
+
+    [Fact]
     public void Protokoll_ueberlebt_eine_Zeile_und_ueberliest_fremde_Ausgabe()
     {
         var msg = new ComposeResult { Id = 7, OutputPath = "x.jpg", Check = new QualityCheck { Passed = true, SeamNcc = double.NaN, Problems = ["seams"] }, Projection = WireProjection.Vertical };

@@ -71,6 +71,16 @@ internal sealed class PanoComposer
     /// <summary>Höchste Höhe des Horizontstreifens der Kugel (Grad): 360° / 80° = 4,5 : 1.</summary>
     private const double MaxBandDeg = 80;
 
+    /// <summary>
+    /// Ist das gedeckte Band höher als <see cref="MaxBandDeg"/> und läge der Horizont im oben beginnenden Streifen unter der Mitte,
+    /// liegt er stattdessen bei diesem Anteil der Streifenhöhe von oben — wie bei den Drohnen-Streifen (+33° … −45°). Bis 0.5.49
+    /// begann der Streifen immer ganz oben: bei steil nach oben geneigter zweiter Reihe wäre er überwiegend Himmel.
+    /// </summary>
+    private const double BandHorizonShare = 0.42;
+
+    /// <summary>Zylinder (Mercator-Teilung) höchstens bis zu dieser Breite (Grad) über bzw. unter dem Horizont (0.5.50).</summary>
+    internal const double MaxCylinderDeg = 55;
+
     private readonly IReadOnlyList<SourceImage> _sources;
     private readonly AlignmentOutcome _alignment;
     private readonly ComposeSpec _spec;
@@ -87,6 +97,12 @@ internal sealed class PanoComposer
     private bool _is360;
     private bool _full360;
     private double _bandTop = double.NaN, _bandBottom = double.NaN;
+
+    /// <summary>Zylinder: Grenze oben/unten in Projektions-Einheiten (Mercator), NaN = keine.</summary>
+    private double _cylLimit = double.NaN;
+
+    /// <summary>Zylinder: mindestens ein Bild liegt ganz jenseits der begrenzten Höhe und fehlt im Ergebnis.</summary>
+    private bool _cylSkipped;
     private List<(int Cam, int Shift, bool Pole)> _specs = [];
 
     /// <param name="ownsSources">Rendern: Quellen nach dem letzten Teil freigeben (Speicher); Vorschau-Sitzung: behalten.</param>
@@ -131,11 +147,24 @@ internal sealed class PanoComposer
     // ------------------------------------------------------------------ Aufnahmeart
 
     /// <summary>Vorschlag der Aufnahmeart (ADR-0078 Punkt 6) aus Gimbal, Abdeckung und Bildwinkel.</summary>
-    public static WireProjection Suggest(IReadOnlyList<SourceImage> all, AlignmentOutcome a)
+    public static WireProjection Suggest(IReadOnlyList<SourceImage> all, AlignmentOutcome a) => Suggest(all, a, out _);
+
+    /// <summary>
+    /// Höhe (Grad über bzw. unter dem Horizont), bis zu der eine volle Drehung in einer Reihe noch als Zylinder vorgeschlagen wird;
+    /// darüber Kugel 360° — der Zylinder streckt dort schon stark (0.5.50).
+    /// </summary>
+    internal const double ModerateHeightDeg = 45;
+
+    /// <summary>
+    /// Vorschlag mit Begründung als Code (<c>full-turn:2</c> = volle Drehung in zwei Reihen, <c>full-turn-flat</c>,
+    /// <c>wide:282</c>, <c>vertical</c>, <c>narrow</c>, <c>scan</c>, <c>gimbal</c>); der Text entsteht in der Oberfläche.
+    /// </summary>
+    public static WireProjection Suggest(IReadOnlyList<SourceImage> all, AlignmentOutcome a, out string reason)
     {
         var sources = a.Cameras.Select(c => all[c.Source]).ToList();
         if (sources.All(s => s.Meta.HasGimbal))
         {
+            reason = "gimbal";
             var yaws = sources.Select(s => s.Meta.GimbalYaw!.Value).ToList();
             var pitches = sources.Select(s => s.Meta.GimbalPitch!.Value).ToList();
             var yawSpan = CircularSpanDeg(yaws);
@@ -161,6 +190,7 @@ internal sealed class PanoComposer
         if (!sources.Any(s => s.Meta.HasCamera || s.Meta.Focal35 is not null) && a.Similarity is not null
             && double.IsFinite(a.SimilarityResidualPx) && a.SimilarityResidualPx <= Math.Max(2.0, a.ResidualMedianPx * 1.2))
         {
+            reason = "scan";
             return WireProjection.ShiftOnly; // Scans: ohne Kamera im EXIF und flach besser erklärt
         }
 
@@ -175,15 +205,33 @@ internal sealed class PanoComposer
         var bottom = pitchesDeg.Min() - vFov / 2;
         if (a.Is360)
         {
-            return top > 60 || bottom < -60 ? WireProjection.Spherical360 : WireProjection.Cylindrical;
+            // volle Drehung: Kugel 360° (Streifen bzw. 2 : 1 nach der gemerkten Wahl); Zylinder nur bei mäßiger Höhe — eine
+            // Reihe, oben und unten innerhalb ±45°. Bis 0.5.49 erst ab ±60°: ein Handy-Schwenk in zwei Reihen wurde Zylinder.
+            var rows = PanoAligner.CountRows(a.Cameras);
+            if (rows <= 1 && top <= ModerateHeightDeg && bottom >= -ModerateHeightDeg)
+            {
+                reason = "full-turn-flat";
+                return WireProjection.Cylindrical;
+            }
+
+            reason = "full-turn:" + rows.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return WireProjection.Spherical360;
         }
 
         if (vSpan > 1.3 * hSpan && hSpan < 80)
         {
+            reason = "vertical";
             return WireProjection.Vertical;
         }
 
-        return hSpan > 100 || vSpan > 100 ? WireProjection.Cylindrical : WireProjection.Perspective;
+        if (hSpan > 100 || vSpan > 100)
+        {
+            reason = "wide:" + Math.Round(Math.Max(hSpan, vSpan)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return WireProjection.Cylindrical;
+        }
+
+        reason = "narrow";
+        return WireProjection.Perspective;
     }
 
     private static double CircularSpanDeg(List<double> anglesDeg)
@@ -393,6 +441,14 @@ internal sealed class PanoComposer
                 // hohe Schwenks (über ±45°) strecken im echten Zylinder stark → Mercator-Teilung (Spike 20: Handy-2/3)
                 var (_, vt, vb) = Extent(_cams);
                 _proj = vt < -45 * Math.PI / 180 || vb > 45 * Math.PI / 180 ? Proj.Mercator : Proj.Cylindrical;
+                // … und über ±55° auch die Mercator-Teilung (1,7-fach und mehr): Höhe dort begrenzen statt ein absurd gestrecktes
+                // Bild zu liefern, mit Hinweis auf „Kugel 360°“ (0.5.50)
+                var limit = MaxCylinderDeg * Math.PI / 180;
+                if (vt < -limit || vb > limit)
+                {
+                    _cylLimit = Math.Atanh(Math.Sin(limit)); // Hinweis erst, wenn der Zuschnitt die Grenze erreicht (CropAndFill)
+                }
+
                 break;
             }
 
@@ -504,15 +560,33 @@ internal sealed class PanoComposer
             return (double.NaN, double.NaN);
         }
 
-        // Horizontstreifen wie die bisherigen Photoshop-Ergebnisse (≈ 5 : 1): höchstens 80° hoch, oben beginnend — sonst
-        // reichte das Band bei Drohnen-Kugeln mit Nadir-Bildern bis senkrecht nach unten
-        var top = -Math.PI / 2 + bestStart * Math.PI / rows;
-        var bottom = Math.Min(-Math.PI / 2 + (bestStart + best) * Math.PI / rows, top + MaxBandDeg * Math.PI / 180);
+        // Horizontstreifen wie die bisherigen Photoshop-Ergebnisse (≈ 5 : 1): höchstens 80° hoch, oben beginnend — sonst reichte
+        // das Band bei Drohnen-Kugeln mit Nadir-Bildern bis senkrecht nach unten. Läge der Horizont dann unter der Mitte (mehr
+        // Himmel als Boden, etwa ein Handy-Schwenk mit steil nach oben geneigter zweiter Reihe), rückt das Fenster nach unten, bis
+        // der Horizont bei 42 % von oben liegt (0.5.50); die Drohnen-Streifen (Horizont bei ≈ 43 %) bleiben unverändert.
+        var coveredTop = -Math.PI / 2 + bestStart * Math.PI / rows;
+        var coveredBottom = -Math.PI / 2 + (bestStart + best) * Math.PI / rows;
+        var height = Math.Min(coveredBottom - coveredTop, MaxBandDeg * Math.PI / 180);
+        var top = coveredTop;
+        if (-coveredTop > 0.5 * height)
+        {
+            top = Math.Clamp(-BandHorizonShare * height, coveredTop, coveredBottom - height);
+        }
         var margin = 2 * Math.PI / 180;
-        return (top - margin, bottom + margin);
+        return (top - margin, top + height + margin);
     }
 
     private bool Banded => _proj == Proj.Spherical && !double.IsNaN(_bandTop);
+
+    private bool CylinderClipped => _proj == Proj.Mercator && !double.IsNaN(_cylLimit);
+
+    /// <summary>Reicht der Zuschnitt bis an die begrenzte Zylinder-Höhe (dort fehlt dann Bild, das es gäbe)?</summary>
+    private bool ClipReached(PanoLayout lay, Rect crop)
+    {
+        var top = (int)Math.Floor(-lay.S * _cylLimit) - lay.V0;
+        var bottom = (int)Math.Ceiling(lay.S * _cylLimit) - lay.V0;
+        return (top >= -1 && crop.Y <= top + 2) || (bottom <= lay.H + 1 && crop.Bottom >= bottom - 2);
+    }
 
     /// <summary>Bereich eines Bildes in Projektionskoordinaten, Länge ausgerollt um die Bildmitte.</summary>
     internal static (double A, double B, double Vt, double Vb) ImageRange(PanoCamera c, Proj proj)
@@ -594,6 +668,12 @@ internal sealed class PanoComposer
                 continue; // ganz außerhalb des Horizontstreifens
             }
 
+            if (CylinderClipped && (vb < -_cylLimit || vt > _cylLimit))
+            {
+                _cylSkipped = true;
+                continue; // ganz außerhalb der begrenzten Zylinder-Höhe (Hinweis „cylinder-clipped“ folgt)
+            }
+
             if (!_is360)
             {
                 res.Add((k, 0, false));
@@ -648,6 +728,12 @@ internal sealed class PanoComposer
             {
                 va = Math.Max(va, (int)Math.Floor(s * _bandTop));
                 vbp = Math.Min(vbp, (int)Math.Ceiling(s * _bandBottom));
+            }
+
+            if (CylinderClipped)
+            {
+                va = Math.Max(va, (int)Math.Floor(-s * _cylLimit));
+                vbp = Math.Min(vbp, (int)Math.Ceiling(s * _cylLimit));
             }
 
             if (_full360)
@@ -847,7 +933,7 @@ internal sealed class PanoComposer
             // 3 Entgeisterung (volle Qualität) bzw. nur Nahtgüte messen (Vorschau)
             var lc = MakeLayout(cs);
             List<FlowPatch>[]? flowPatches = null;
-            var seamNcc = double.NaN;
+            double seamNcc = double.NaN, worstSeamNcc = double.NaN;
             if (_spec.Seams && np > 1)
             {
                 _progress(WorkerStep.Deghost, 0, 1);
@@ -855,6 +941,7 @@ internal sealed class PanoComposer
                 var lf = MakeLayout(cs * FlowScale);
                 var (patches, stats) = Deghost.Run(ls, sMasks, sCorners, lf, lc, _cams, k => (images[k]!, imageScale[k]), _proj, DeghostBandPx * cs, FlowScale, !deghost, _ct);
                 seamNcc = Deghost.MedianNcc(stats, after: deghost);
+                worstSeamNcc = Deghost.WorstNcc(stats, after: deghost);
                 if (deghost)
                 {
                     flowPatches = patches;
@@ -1020,6 +1107,11 @@ internal sealed class PanoComposer
             try
             {
                 var crop = CropAndFill(pano, panoMask, cs, out var cropFraction, out var uncovered);
+                if (CylinderClipped && (_cylSkipped || ClipReached(lc, crop)))
+                {
+                    _notes.Add("cylinder-clipped");
+                }
+
                 Mat result;
                 using (var view = new Mat(pano, crop))
                 {
@@ -1033,7 +1125,7 @@ internal sealed class PanoComposer
                 untoned = _keepUntoned ? pano.Clone() : null;
                 ApplyLook(pano, toneReference, _spec, _notes, _ct);
                 _progress(WorkerStep.Finish, 2, 2);
-                var check = Check(cropFraction, seamNcc, uncovered);
+                var check = Check(cropFraction, seamNcc, worstSeamNcc, uncovered);
                 return new ComposeOutcome
                 {
                     Image = pano,
@@ -1649,18 +1741,37 @@ internal sealed class PanoComposer
 
     // ------------------------------------------------------------------ Prüfung
 
-    private QualityCheck Check(double cropFraction, double seamNcc, long uncovered)
+    private QualityCheck Check(double cropFraction, double seamNcc, double worstSeamNcc, long uncovered)
     {
         var problems = new List<string>(_alignment.Problems);
         var total = _sources.Count;
         var used = _cams.Count;
+        var unplaced = _alignment.Unplaced.Length;
         if (used < total)
         {
-            _notes.Add("dropped:" + (total - used));
+            if (total - used - unplaced > 0)
+            {
+                _notes.Add("dropped:" + (total - used - unplaced));
+            }
+
+            if (unplaced > 0)
+            {
+                _notes.Add("unplaced:" + unplaced);
+            }
+
             if (used < Math.Ceiling(total * 2.0 / 3.0))
             {
-                problems.Add("images-dropped");
+                // überwiegend unsicher platzierte (nicht: nicht überlappende) Fotos bekommen ihren eigenen Grund
+                problems.Add(unplaced > total - used - unplaced ? "images-unplaced" : "images-dropped");
             }
+        }
+
+        // Prüfung je Paar mit genau den Kameras dieser Ausrichtung (0.5.50): das schlechteste Paar zählt, nicht der Mittelwert
+        var pairErrors = AlignmentCheck.Evaluate(_alignment.Cameras, _alignment.PairSamples);
+        var worstPair = pairErrors.Count > 0 ? AlignmentCheck.WorstFraction(pairErrors) : _alignment.WorstPairFraction;
+        if (AlignmentCheck.MisplacedImages(pairErrors).Count > 0)
+        {
+            problems.Add("misplaced");
         }
 
         // gekippte Kette bzw. Wellen: der gerade Zuschnitt verliert den Großteil der Bildhöhe
@@ -1687,6 +1798,9 @@ internal sealed class PanoComposer
             ResidualMedianPx = _alignment.ResidualMedianPx,
             ResidualP90Px = _alignment.ResidualP90Px,
             SeamNcc = seamNcc,
+            WorstSeamNcc = worstSeamNcc,
+            WorstPairPercent = double.IsFinite(worstPair) ? Math.Round(worstPair * 100, 2) : double.NaN,
+            UnplacedImages = unplaced,
             CropHeightFraction = Math.Round(cropFraction, 3),
             CropAreaFraction = Math.Round(_cropAreaFraction, 3),
             UncoveredPixels = uncovered,

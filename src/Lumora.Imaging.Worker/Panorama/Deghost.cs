@@ -298,6 +298,13 @@ internal static class Deghost
         return v.Length == 0 ? double.NaN : v[v.Length / 2];
     }
 
+    /// <summary>Schlechteste Naht (kleinste Nahtgüte) über Nähte mit mindestens 2 000 texturierten Pixeln, NaN ohne (0.5.50).</summary>
+    public static double WorstNcc(IEnumerable<SeamStat> stats, bool after)
+    {
+        var v = stats.Where(s => s.Px >= 2000).Select(s => after ? s.NccAfter : s.NccBefore).Where(double.IsFinite).ToArray();
+        return v.Length == 0 ? double.NaN : v.Min();
+    }
+
     /// <summary>Lokale Kontrastnormierung des Grauwerts (σ 6 px); tex = lokale Std.-Abw. in Graustufen.</summary>
     private static Mat Normalize(Mat bgr, out Mat tex)
     {

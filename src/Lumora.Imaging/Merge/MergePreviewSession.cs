@@ -212,7 +212,7 @@ internal sealed class MergePreviewSession : IMergePreviewSession
                 var path = Path.Combine(_workDir, $"preview-{number:000}.jpg");
                 var framePath = options.Crop == MergeCrop.Straight ? Path.Combine(_workDir, $"frame-{number:000}.jpg") : null;
                 composed = await stitch.ComposeAsync(Spec(options, preview: true), path, 85, p => Report(p, saving: false, estimating: false, activity), token, framePath).ConfigureAwait(false);
-                if (composed.Check.Passed || !allowRetry || attempt >= ComposeRetries || !composed.Check.Problems.Any(p => p is "crop-height" or "crop-size" or "tilted" or "residual" or "seams"))
+                if (composed.Check.Passed || !allowRetry || attempt >= ComposeRetries || !composed.Check.Problems.Any(p => p is "crop-height" or "crop-size" or "tilted" or "residual" or "seams" or "misplaced"))
                 {
                     break;
                 }

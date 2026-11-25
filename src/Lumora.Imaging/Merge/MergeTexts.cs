@@ -56,6 +56,8 @@ public static class MergeTexts
         "crop-size" => new(code, "Nach dem Zuschnitt bliebe nur ein kleiner Teil des Panoramas — die Kette ist gekippt."),
         "seams" => new(code, "Die Nähte passen nicht zusammen."),
         "images-dropped" => new(code, "Zu viele Fotos überlappen nicht und konnten nicht eingebunden werden."),
+        "images-unplaced" => new(code, "Zu viele Fotos ließen sich nicht sicher einsetzen (zu wenig Merkmale, etwa nur Himmel, oder widersprüchlich)."),
+        "misplaced" => new(code, "Einzelne Fotos sitzen an falscher Stelle — überlappende Fotos passen dort nicht zusammen, Nähte wären versetzt oder doppelt."),
         _ => new(code, "Das Ergebnis hat die Prüfung nicht bestanden."),
     };
 
@@ -73,12 +75,42 @@ public static class MergeTexts
             "retried" => new(code, "Die Ausrichtung wurde mit einem anderen Startwert wiederholt."),
             "photometric" => new(code, "Belichtung, Weißabgleich und Vignettierung je Foto ausgeglichen."),
             "sphere-not-closed" => new(code, "Die Fotos decken keine ganze Kugel ab — 2 : 1 nicht möglich, Horizontstreifen gerechnet."),
+            "unplaced" => new(code, $"{value} Foto(s) ließen sich nicht sicher einsetzen (zu wenig Merkmale, etwa nur Himmel, oder widersprüchlich) und wurden ausgelassen."),
+            "cylinder-clipped" => new(code, "Zylinder: Höhe auf ±55° begrenzt, darüber würde das Bild stark gestreckt — für mehr Höhe „Kugel 360°“ wählen."),
+            "suggest" => SuggestReason(code, value),
             "shift-unavailable" => new(code, "„Nur verschieben“ ließ sich nicht bestimmen — als Perspektive gerechnet."),
             "size-reduced" when value == "memory" => new(code, ReducedText("der Arbeitsspeicher reicht dafür nicht", fullWidth, fullHeight, scale, fullPeakBytes)),
             "size-reduced" when value == "jpeg-edge" => new(code, ReducedText($"eine Kante wäre länger als {WorkerLimits.MaxJpegEdge:N0} px (JPEG-Grenze)", fullWidth, fullHeight, scale, 0)),
             _ => null,
         };
     }
+
+    /// <summary>„Warum dieser Vorschlag“: Begründung der Ausrichtung als Satz (Code aus dem Hilfsprozess, 0.5.50); null für Gimbal.</summary>
+    private static MergeNote? SuggestReason(string code, string value)
+    {
+        var parts = value.Split(':');
+        var number = parts.Length > 1 && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : 0;
+        var text = parts[0] switch
+        {
+            "full-turn" when number >= 2 => string.Create(De, $"volle Drehung (360°) in {RowsText(number)} — deshalb Kugel 360°"),
+            "full-turn" => "volle Drehung (360°), weit nach oben bzw. unten — deshalb Kugel 360°",
+            "full-turn-flat" => "volle Drehung (360°) in einer flachen Reihe — Zylinder genügt",
+            "wide" => string.Create(De, $"Schwenk über ≈ {number}° — deshalb Zylinder"),
+            "vertical" => "senkrechter Schwenk — deshalb Vertikal",
+            "narrow" => "kleiner Bildwinkel — deshalb Perspektive",
+            "scan" => "ohne Kamera im EXIF und flach — deshalb Nur verschieben",
+            _ => null,
+        };
+        return text is null ? null : new MergeNote(code, text);
+    }
+
+    private static string RowsText(int rows) => rows switch
+    {
+        2 => "zwei Reihen",
+        3 => "drei Reihen",
+        4 => "vier Reihen",
+        _ => string.Create(De, $"{rows} Reihen"),
+    };
 
     private static string ReducedText(string reason, int w, int h, double scale, long peak)
     {

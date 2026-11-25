@@ -9,7 +9,11 @@ namespace Lumora.Imaging.Tests.Synthetic;
 /// </summary>
 internal sealed class SyntheticScene : IDisposable
 {
-    public SyntheticScene(int seed = 7, int width = 4096)
+    /// <param name="skyAboveDeg">
+    /// Wenn gesetzt: oberhalb dieser Höhe (Grad über dem Horizont) nur Himmel — weicher Verlauf, wenige weiche Wolken, leichtes
+    /// Rauschen, also kaum Merkmale (Handy-Schwenk in zwei Reihen, obere Reihe fast nur Himmel; ADR-0078 Nachtrag 0.5.50).
+    /// </param>
+    public SyntheticScene(int seed = 7, int width = 4096, double? skyAboveDeg = null)
     {
         Width = width;
         Height = width / 2;
@@ -50,6 +54,37 @@ internal sealed class SyntheticScene : IDisposable
         Cv2.SetTheRNG((ulong)seed);
         Cv2.Randn(noise, new Scalar(0, 0, 0), new Scalar(6, 6, 6));
         Cv2.Add(World, noise, World);
+        if (skyAboveDeg is { } sky)
+        {
+            PaintSky(sky, rnd);
+        }
+    }
+
+    /// <summary>Himmel oberhalb von <paramref name="skyAboveDeg"/>: Verlauf, ein paar weiche Wolken, Rauschen σ 1,5.</summary>
+    private void PaintSky(double skyAboveDeg, Random rnd)
+    {
+        var rows = (int)Math.Round((90 - skyAboveDeg) / 180.0 * Height);
+        using var sky = new Mat(rows, Width, MatType.CV_8UC3);
+        for (var y = 0; y < rows; y++)
+        {
+            var t = y / (double)Math.Max(1, rows - 1); // 0 = Zenit, 1 = Grenze
+            Cv2.Line(sky, new Point(0, y), new Point(Width - 1, y), new Scalar(200 - 40 * t, 120 + 50 * t, 40 + 90 * t));
+        }
+
+        for (var i = 0; i < 14; i++)
+        {
+            var center = new Point(rnd.Next(Width), rnd.Next(rows / 6, Math.Max(rows / 6 + 1, rows * 5 / 6)));
+            var axes = new Size(30 + rnd.Next(90), 12 + rnd.Next(30));
+            Cv2.Ellipse(sky, center, axes, rnd.Next(180), 0, 360, new Scalar(235, 235, 235), -1, LineTypes.AntiAlias);
+        }
+
+        Cv2.GaussianBlur(sky, sky, new Size(0, 0), 9);
+        using var noise = new Mat(rows, Width, MatType.CV_8UC3);
+        Cv2.Randn(noise, new Scalar(0, 0, 0), new Scalar(1.5, 1.5, 1.5));
+        Cv2.Add(sky, noise, sky);
+        // harte Kante zum Grund wie eine Bergsilhouette: dort liegen die wenigen Merkmale der oberen Reihe
+        using var target = new Mat(World, new Rect(0, 0, Width, rows));
+        sky.CopyTo(target);
     }
 
     public int Width { get; }
@@ -58,6 +93,38 @@ internal sealed class SyntheticScene : IDisposable
 
     /// <summary>Equirektangulare Textur (BGR).</summary>
     public Mat World { get; }
+
+    /// <summary>
+    /// Rotation Kamera → Welt der Ansicht aus <see cref="Render"/> (zeilenweise, Welt: x rechts, y unten, z vorne): erst Rollen um
+    /// z, dann Neigen um x, dann Gier um y — zum Vergleich mit der Ausrichtung.
+    /// </summary>
+    public static double[] Rotation(double yawDeg, double pitchDeg, double rollDeg = 0)
+    {
+        double yaw = yawDeg * Math.PI / 180, pitch = pitchDeg * Math.PI / 180, roll = rollDeg * Math.PI / 180;
+        double cr = Math.Cos(roll), sr = Math.Sin(roll), cp = Math.Cos(pitch), sp = Math.Sin(pitch), cy = Math.Cos(yaw), sy = Math.Sin(yaw);
+        double[,] rr = { { cr, -sr, 0 }, { sr, cr, 0 }, { 0, 0, 1 } };
+        double[,] rp = { { 1, 0, 0 }, { 0, cp, -sp }, { 0, sp, cp } };
+        double[,] ry = { { cy, 0, sy }, { 0, 1, 0 }, { -sy, 0, cy } };
+        var m = Mul(ry, Mul(rp, rr));
+        return [m[0, 0], m[0, 1], m[0, 2], m[1, 0], m[1, 1], m[1, 2], m[2, 0], m[2, 1], m[2, 2]];
+    }
+
+    private static double[,] Mul(double[,] a, double[,] b)
+    {
+        var r = new double[3, 3];
+        for (var i = 0; i < 3; i++)
+        {
+            for (var j = 0; j < 3; j++)
+            {
+                for (var k = 0; k < 3; k++)
+                {
+                    r[i, j] += a[i, k] * b[k, j];
+                }
+            }
+        }
+
+        return r;
+    }
 
     /// <summary>
     /// Ansicht einer Lochkamera: Gier (Grad, rechts positiv), Neigung (Grad, oben positiv), Brennweite in Pixeln, Bildgröße,

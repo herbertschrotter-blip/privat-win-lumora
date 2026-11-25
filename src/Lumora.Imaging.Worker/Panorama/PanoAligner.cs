@@ -36,6 +36,21 @@ internal sealed class AlignmentOutcome
     public List<string> Notes { get; init; } = [];
 
     public int Seed { get; init; }
+
+    /// <summary>
+    /// Treffer-Stichproben aller abgeglichenen Paare (volle Auflösung) für die Prüfung je Paar (<see cref="AlignmentCheck"/>);
+    /// null, wenn die Ausrichtung aus dem Rezept kommt.
+    /// </summary>
+    public List<PairSample>? PairSamples { get; init; }
+
+    /// <summary>Quellen, die überlappen, sich aber nicht sicher einsetzen ließen und deshalb ausgelassen sind (Teil von <see cref="Dropped"/>).</summary>
+    public int[] Unplaced { get; init; } = [];
+
+    /// <summary>Median-Transferfehler des schlechtesten Paars (Anteil der Bilddiagonale); NaN ohne Stichproben.</summary>
+    public double WorstPairFraction { get; init; } = double.NaN;
+
+    /// <summary>Zahl der Reihen (Bildmitten nach der Neigung gruppiert, <see cref="PanoAligner.CountRows"/>) — für Vorschlag und Begründung.</summary>
+    public int Rows { get; init; } = 1;
 }
 
 /// <summary>
@@ -52,6 +67,21 @@ internal sealed class PanoAligner
     private const double PairMaxAngleDeg = 75;
     private const int Range = 4;
     private const double MatchOutlierFactor = 3;
+
+    /// <summary>Bis zu so vielen Bildern ohne Gimbal werden alle Paare abgeglichen; darüber Nachbarn plus Vorabgleich.</summary>
+    internal const int AllPairsUpTo = 30;
+
+    /// <summary>Merkmale je Bild im groben Vorabgleich aller Paare.</summary>
+    private const int PrefilterFeatures = 300;
+
+    /// <summary>Ein Bild braucht mindestens so viele Treffer in stimmigen Paaren, um als sicher platziert zu gelten.</summary>
+    internal const int MinSupportInliers = 20;
+
+    /// <summary>Höchstens so viele Paare werden gleichzeitig abgeglichen (je Thread ein FLANN-Index; Speicher).</summary>
+    private const int MaxMatchThreads = 12;
+
+    /// <summary>Höchstzahl der Treffer-Beobachtungen im Bündelausgleich (über alle Paare; je Paar 80–300).</summary>
+    private const int MaxObservations = 36_000;
 
     private readonly IReadOnlyList<SourceImage> _sources;
     private readonly double _workMp;
@@ -146,7 +176,9 @@ internal sealed class PanoAligner
 
             _ct.ThrowIfCancellationRequested();
 
-            // 3 Paare
+            // 3 Paare: mit Gimbal nach Winkel; ohne Gimbal bis 30 Bilder alle, darüber die Nachbarn in Aufnahmereihenfolge plus jedes
+            // Paar, das ein grober Vorabgleich der stärksten Merkmale verbindet — sonst fehlen die Nachbarreihe und der Schluss der
+            // Runde bei 360° (0.5.50: Handy-Schwenk mit zwei Reihen, 149 von 257 echten Überlappungen nie abgeglichen)
             var gimbal = _sources.All(s => s.Meta.HasGimbal)
                 ? _sources.Select(s => GimbalR(s.Meta.GimbalYaw!.Value, s.Meta.GimbalPitch!.Value)).ToArray()
                 : null;
@@ -157,7 +189,7 @@ internal sealed class PanoAligner
                 {
                     var ok = gimbal is not null
                         ? Math.Acos(Math.Clamp(gimbal[i].Col(2).Dot(gimbal[j].Col(2)), -1, 1)) * 180 / Math.PI < PairMaxAngleDeg
-                        : n <= 30 || Math.Abs(i - j) <= Range || n - Math.Abs(i - j) <= Range;
+                        : n <= AllPairsUpTo || Math.Abs(i - j) <= Range || n - Math.Abs(i - j) <= Range;
                     if (ok)
                     {
                         todo.Add((i, j));
@@ -165,20 +197,21 @@ internal sealed class PanoAligner
                 }
             }
 
-            var matched = 0;
-            Parallel.ForEach(
-                todo,
-                new ParallelOptions { MaxDegreeOfParallelism = Math.Min(6, WorkerThreads.Count), CancellationToken = _ct },
-                () => new BestOf2NearestMatcher(false, 0.3f, 6, 6),
-                (pr, _, matcher) =>
+            if (gimbal is null && n > AllPairsUpTo)
+            {
+                var known = todo.ToHashSet();
+                foreach (var p in PrefilterPairs(feats, n))
                 {
-                    // fester RANSAC-Startwert je Paar (theRNG ist je Thread): gleiche Eingabe, gleiches Ergebnis
-                    Cv2.SetTheRNG(unchecked((ulong)(uint)_seed * 7919UL + (ulong)pr.I * 1_000_003UL + (ulong)pr.J + 1UL));
-                    pairs[pr.I * n + pr.J] = matcher.Apply(feats[pr.I], feats[pr.J]);
-                    _progress(WorkerStep.Match, Interlocked.Increment(ref matched), todo.Count);
-                    return matcher;
-                },
-                matcher => matcher.Dispose());
+                    if (known.Add(p))
+                    {
+                        todo.Add(p);
+                    }
+                }
+
+                todo.Sort();
+            }
+
+            MatchPairs(todo, feats, pairs, n);
             MatchesInfo P(int i, int j) => pairs[Math.Min(i, j) * n + Math.Max(i, j)] ?? Empty;
 
             // 4 Größte Komponente
@@ -301,42 +334,71 @@ internal sealed class PanoAligner
             // 6 Bündelausgleich (Strahl + Verzeichnung + Gimbal-Vorgabe), Ausreißer je Treffer und je Paar
             _progress(WorkerStep.Bundle, 0, 3);
             var priorG = useGimbal ? gimbal : null;
-            var ba = BundleAdjust(pairs, feats, n, comp, workScale, priorG, collectMatchOutliers: true);
-            if (_matchOutliers.Count > 0)
-            {
-                foreach (var k in _matchOutliers)
-                {
-                    _removedMatches.Add(k);
-                }
-
-                _matchOutliers.Clear();
-                ba = BundleAdjust(pairs, feats, n, comp, workScale, priorG, false);
-            }
-
+            var ba = Bundle(pairs, feats, n, comp, workScale, priorG, notes, settleFirst: false);
             _progress(WorkerStep.Bundle, 1, 3);
-            for (var round = 0; round < 3 && _badPairs.Count > 0; round++)
-            {
-                foreach (var k in _badPairs)
-                {
-                    _rejectedPairs.Add(k);
-                }
 
-                _badPairs.Clear();
-                ba = BundleAdjust(pairs, feats, n, comp, workScale, priorG, false);
+            // 6b Lückenschluss (ohne Gimbal): Paare, die laut Ausrichtung deutlich überlappen, aber nie abgeglichen wurden, jetzt
+            // abgleichen und mit ausgleichen (Schleifenschluss, Nachbarreihe — falls der Vorabgleich sie nicht fand)
+            var compared = todo.ToHashSet();
+            if (!useGimbal)
+            {
+                for (var round = 0; round < 2; round++)
+                {
+                    var extra = UncomparedOverlaps(n, comp, compared, 0.15);
+                    if (extra.Count == 0)
+                    {
+                        break;
+                    }
+
+                    MatchPairs(extra, feats, pairs, n);
+                    compared.UnionWith(extra);
+                    var linked = extra.Count(p => Conf(P(p.I, p.J)) > ConfThresh);
+                    if (linked == 0)
+                    {
+                        break;
+                    }
+
+                    notes.Add("pairs-added:" + linked);
+                    ba = Bundle(pairs, feats, n, comp, workScale, priorG, notes, settleFirst: true);
+                }
             }
 
-            // Verzeichnung unplausibel groß (Brennweite und Verzeichnung haben getauscht): ohne Verzeichnung neu ausgleichen
-            if (_estimateDistortion && (Math.Abs(_cams[0].K1) > 0.3 || Math.Abs(_cams[0].K2) > 0.3))
+            // 6c Prüfung je Paar: Treffer-Stichproben aller abgeglichenen Paare, Transferfehler mit den Kameras. Ohne Gimbal werden
+            // Bilder, die sich nicht sicher einsetzen lassen (kaum Treffer, z. B. nur Himmel, oder widersprüchlich), ausgelassen
+            // statt falsch eingebaut — und neu ausgeglichen.
+            var samples = BuildSamples(pairs, feats, n, workScale);
+            var unplaced = new List<int>();
+            if (!useGimbal)
             {
-                _estimateDistortion = false;
-                foreach (var c in _cams)
+                var maxRounds = Math.Max(2, comp.Length / 8);
+                var keepAnyway = new HashSet<int>();
+                var rounds = 0;
+                while (rounds < maxRounds && comp.Length > 2)
                 {
-                    c.K1 = 0;
-                    c.K2 = 0;
+                    var victim = PickUnplaced(samples, pairs, n, comp, feats, keepAnyway);
+                    if (victim < 0)
+                    {
+                        break;
+                    }
+
+                    // hielte das Bild die Komposition zusammen und fiele mit ihm mehr als ein kleiner Rest weg, bleibt es drin —
+                    // dann meldet die Prüfung ein falsch platziertes Bild, statt dass ein halbes Panorama verschwindet
+                    if (!TryRemoveFromComposition(ref comp, victim, pairs, n, out var removed))
+                    {
+                        keepAnyway.Add(victim);
+                        continue;
+                    }
+
+                    unplaced.AddRange(removed);
+                    ba = Bundle(pairs, feats, n, comp, workScale, priorG, notes, settleFirst: false);
+                    rounds++;
                 }
 
-                ba = BundleAdjust(pairs, feats, n, comp, workScale, priorG, false);
-                notes.Add("distortion-reset");
+                if (unplaced.Count > 0)
+                {
+                    dropped = dropped.Concat(unplaced).Distinct().OrderBy(x => x).ToArray();
+                    notes.Add("unplaced:" + unplaced.Count);
+                }
             }
 
             _progress(WorkerStep.Bundle, 2, 3);
@@ -374,6 +436,14 @@ internal sealed class PanoAligner
                 problems.Add("tilted");
             }
 
+            // schlechtestes Paar statt Mittelwert: ein eingebundenes Bild an falscher Stelle zeigt sich an seinen Paaren
+            var pairErrors = AlignmentCheck.Evaluate(_cams, samples);
+            var worst = AlignmentCheck.WorstFraction(pairErrors);
+            if (AlignmentCheck.MisplacedImages(pairErrors).Count > 0)
+            {
+                problems.Add("misplaced");
+            }
+
             // 7b Photometrie (nur angewandt, wenn das Modell die Überlappungen erklärt)
             var camWorks = _cams.Select(c => works[c.Source]).ToList();
             Photometric? photo = null;
@@ -403,6 +473,10 @@ internal sealed class PanoAligner
                 Problems = problems,
                 Notes = notes,
                 Seed = _seed,
+                PairSamples = samples,
+                Unplaced = unplaced.OrderBy(x => x).ToArray(),
+                WorstPairFraction = worst,
+                Rows = CountRows(_cams),
             };
         }
         finally
@@ -446,6 +520,435 @@ internal sealed class PanoAligner
         var desc = new Mat();
         sift.DetectAndCompute(input, null, out KeyPoint[] kps, desc);
         return new ImageFeatures(index, work.Size(), kps, desc);
+    }
+
+    /// <summary>Paare abgleichen (BestOf2NearestMatcher je Thread, fester RANSAC-Startwert je Paar).</summary>
+    private void MatchPairs(List<(int I, int J)> todo, ImageFeatures[] feats, MatchesInfo?[] pairs, int n)
+    {
+        var matched = 0;
+        Parallel.ForEach(
+            todo,
+            new ParallelOptions { MaxDegreeOfParallelism = Math.Min(MaxMatchThreads, WorkerThreads.Count), CancellationToken = _ct },
+            () => new BestOf2NearestMatcher(false, 0.3f, 6, 6),
+            (pr, _, matcher) =>
+            {
+                // fester RANSAC-Startwert je Paar (theRNG ist je Thread): gleiche Eingabe, gleiches Ergebnis
+                Cv2.SetTheRNG(unchecked((ulong)(uint)_seed * 7919UL + (ulong)pr.I * 1_000_003UL + (ulong)pr.J + 1UL));
+                var m = matcher.Apply(feats[pr.I], feats[pr.J]);
+                var old = Interlocked.Exchange(ref pairs[pr.I * n + pr.J], m);
+                if (old is not null && !ReferenceEquals(old, Empty))
+                {
+                    old.Dispose();
+                }
+
+                _progress(WorkerStep.Match, Interlocked.Increment(ref matched), todo.Count);
+                return matcher;
+            },
+            matcher => matcher.Dispose());
+    }
+
+    /// <summary>
+    /// Grober Vorabgleich aller Paare über die je Bild <see cref="PrefilterFeatures"/> stärksten Merkmale (Verhältnistest 0,8,
+    /// Homographie mit RANSAC): findet Überlappungen außerhalb der Aufnahmereihenfolge — die Nachbarreihe eines Schwenks in
+    /// mehreren Reihen und den Schluss der Runde bei 360° (0.5.50). Kostet je Paar ≈ 1 ms; falsche Kandidaten verwirft der
+    /// volle Abgleich.
+    /// </summary>
+    private List<(int I, int J)> PrefilterPairs(ImageFeatures[] feats, int n)
+    {
+        var pts = new Point2f[n][];
+        var desc = new Mat[n];
+        try
+        {
+            for (var i = 0; i < n; i++)
+            {
+                var kp = feats[i].Keypoints;
+                var order = Enumerable.Range(0, kp.Count).OrderByDescending(k => kp[k].Response).ThenBy(k => k).Take(PrefilterFeatures).ToArray();
+                pts[i] = order.Select(k => kp[k].Pt).ToArray();
+                var all = feats[i].Descriptors;
+                if (order.Length == 0 || all.Empty() || all.Type() != MatType.CV_32FC1)
+                {
+                    desc[i] = new Mat();
+                    continue;
+                }
+
+                var cols = all.Cols;
+                var rows = new float[order.Length * cols];
+                all.GetArray(out float[] data);
+                for (var r = 0; r < order.Length; r++)
+                {
+                    Array.Copy(data, order[r] * cols, rows, r * cols, cols);
+                }
+
+                desc[i] = Mat.FromPixelData(order.Length, cols, MatType.CV_32FC1, rows).Clone();
+            }
+
+            var all2 = new List<(int I, int J)>();
+            for (var i = 0; i < n; i++)
+            {
+                for (var j = i + 1; j < n; j++)
+                {
+                    all2.Add((i, j));
+                }
+            }
+
+            var found = new System.Collections.Concurrent.ConcurrentBag<(int I, int J)>();
+            Parallel.ForEach(
+                all2,
+                new ParallelOptions { MaxDegreeOfParallelism = WorkerThreads.Count, CancellationToken = _ct },
+                () => new BFMatcher(NormTypes.L2),
+                (pr, _, bf) =>
+                {
+                    var (i, j) = pr;
+                    if (desc[i].Rows < 8 || desc[j].Rows < 8)
+                    {
+                        return bf;
+                    }
+
+                    var knn = bf.KnnMatch(desc[i], desc[j], 2);
+                    var good = knn.Where(m => m.Length == 2 && m[0].Distance < 0.8f * m[1].Distance).Select(m => m[0]).ToList();
+                    if (good.Count < 10)
+                    {
+                        return bf;
+                    }
+
+                    var a = good.Select(m => new Point2d(pts[i][m.QueryIdx].X, pts[i][m.QueryIdx].Y)).ToArray();
+                    var b = good.Select(m => new Point2d(pts[j][m.TrainIdx].X, pts[j][m.TrainIdx].Y)).ToArray();
+                    using var mask = new Mat();
+                    using var h = Cv2.FindHomography(InputArray.Create(a), InputArray.Create(b), HomographyMethods.Ransac, 3.0, mask, 2000, 0.995);
+                    if (!h.Empty() && Cv2.CountNonZero(mask) >= 8)
+                    {
+                        found.Add(pr);
+                    }
+
+                    return bf;
+                },
+                bf => bf.Dispose());
+            return found.OrderBy(p => p.I).ThenBy(p => p.J).ToList();
+        }
+        finally
+        {
+            foreach (var d in desc)
+            {
+                d?.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Bündelausgleich mit Ausreißern je Treffer und je Paar, bei unplausibler Verzeichnung ohne sie. <paramref name="settleFirst"/>:
+    /// erst ohne Ausreißer-Suche ausgleichen — neu hinzugekommene Paare (Lückenschluss) sollen die Geometrie zurechtziehen, bevor
+    /// ihre Treffer am alten Stand als Ausreißer gelten.
+    /// </summary>
+    private (double MedianFull, double P90Full) Bundle(MatchesInfo?[] pairs, ImageFeatures[] feats, int n, int[] comp, double workScale, M3[]? priorG, List<string> notes, bool settleFirst)
+    {
+        if (settleFirst)
+        {
+            BundleAdjust(pairs, feats, n, comp, workScale, priorG, collectMatchOutliers: false);
+            _badPairs.Clear();
+        }
+
+        var ba = BundleAdjust(pairs, feats, n, comp, workScale, priorG, collectMatchOutliers: true);
+        if (_matchOutliers.Count > 0)
+        {
+            foreach (var k in _matchOutliers)
+            {
+                _removedMatches.Add(k);
+            }
+
+            _matchOutliers.Clear();
+            ba = BundleAdjust(pairs, feats, n, comp, workScale, priorG, false);
+        }
+
+        for (var round = 0; round < 3 && _badPairs.Count > 0; round++)
+        {
+            foreach (var k in _badPairs)
+            {
+                _rejectedPairs.Add(k);
+            }
+
+            _badPairs.Clear();
+            ba = BundleAdjust(pairs, feats, n, comp, workScale, priorG, false);
+        }
+
+        _badPairs.Clear();
+
+        // Verzeichnung unplausibel groß (Brennweite und Verzeichnung haben getauscht): ohne Verzeichnung neu ausgleichen
+        if (_estimateDistortion && (Math.Abs(_cams[0].K1) > 0.3 || Math.Abs(_cams[0].K2) > 0.3))
+        {
+            _estimateDistortion = false;
+            foreach (var c in _cams)
+            {
+                c.K1 = 0;
+                c.K2 = 0;
+            }
+
+            ba = BundleAdjust(pairs, feats, n, comp, workScale, priorG, false);
+            _badPairs.Clear();
+            notes.Add("distortion-reset");
+        }
+
+        return ba;
+    }
+
+    /// <summary>Paare eingebundener Bilder, die laut Ausrichtung mindestens <paramref name="minOverlap"/> der Fläche teilen, aber nie abgeglichen wurden.</summary>
+    private List<(int I, int J)> UncomparedOverlaps(int n, int[] comp, HashSet<(int I, int J)> compared, double minOverlap)
+    {
+        var res = new List<(int I, int J)>();
+        for (var a = 0; a < _cams.Count; a++)
+        {
+            for (var b = a + 1; b < _cams.Count; b++)
+            {
+                var key = (Math.Min(comp[a], comp[b]), Math.Max(comp[a], comp[b])); // Paare immer als (kleiner, größer)
+                if (compared.Contains(key) || OverlapFraction(_cams[a], _cams[b]) < minOverlap)
+                {
+                    continue;
+                }
+
+                res.Add(key);
+            }
+        }
+
+        return res;
+    }
+
+    /// <summary>Anteil eines 9 × 9-Rasters von Bild a, der laut Kameras in Bild b liegt (in beide Richtungen, das Größere).</summary>
+    internal static double OverlapFraction(PanoCamera ca, PanoCamera cb)
+    {
+        if (Math.Acos(Math.Clamp(ca.R.Col(2).Dot(cb.R.Col(2)), -1, 1)) > ca.HalfDiagonalFov + cb.HalfDiagonalFov)
+        {
+            return 0;
+        }
+
+        static double Inside(PanoCamera from, PanoCamera to)
+        {
+            const int grid = 9;
+            var inside = 0;
+            for (var gy = 0; gy < grid; gy++)
+            {
+                for (var gx = 0; gx < grid; gx++)
+                {
+                    if (to.Contains(from.Ray((gx + 0.5) / grid * (from.Size.Width - 1), (gy + 0.5) / grid * (from.Size.Height - 1))))
+                    {
+                        inside++;
+                    }
+                }
+            }
+
+            return inside / (double)(grid * grid);
+        }
+
+        return Math.Max(Inside(ca, cb), Inside(cb, ca));
+    }
+
+    /// <summary>
+    /// Stichproben der Treffer (RANSAC-Inlier des Abgleichs, höchstens 40 je Paar) aller Paare mit Konfidenz über der Schwelle, in
+    /// Pixeln voller Auflösung. Unabhängig von der Ausrichtung: die Prüfung misst daran jede Kamera-Lage (auch eine aus dem Test).
+    /// </summary>
+    private List<PairSample> BuildSamples(MatchesInfo?[] pairs, ImageFeatures[] feats, int n, double workScale)
+    {
+        var list = new List<PairSample>();
+        for (var i = 0; i < n; i++)
+        {
+            for (var j = i + 1; j < n; j++)
+            {
+                var m = pairs[i * n + j];
+                if (m is null || ReferenceEquals(m, Empty) || Conf(m) <= ConfThresh)
+                {
+                    continue;
+                }
+
+                var inl = new List<int>();
+                for (var k = 0; k < m.Matches.Count; k++)
+                {
+                    if (m.InliersMask[k] != 0)
+                    {
+                        inl.Add(k);
+                    }
+                }
+
+                if (inl.Count < 6)
+                {
+                    continue;
+                }
+
+                var stride = Math.Max(1, inl.Count / 40);
+                var pts = new List<float>(4 * (inl.Count / stride + 1));
+                var si = feats[i].ImgSize;
+                var sj = feats[j].ImgSize;
+                var fi = _sources[i].FullSize;
+                var fj = _sources[j].FullSize;
+                for (var t = 0; t < inl.Count; t += stride)
+                {
+                    var dm = m.Matches[inl[t]];
+                    var p1 = feats[i].Keypoints[dm.QueryIdx].Pt;
+                    var p2 = feats[j].Keypoints[dm.TrainIdx].Pt;
+                    pts.Add((float)((p1.X - (si.Width - 1) / 2.0) / workScale + (fi.Width - 1) / 2.0));
+                    pts.Add((float)((p1.Y - (si.Height - 1) / 2.0) / workScale + (fi.Height - 1) / 2.0));
+                    pts.Add((float)((p2.X - (sj.Width - 1) / 2.0) / workScale + (fj.Width - 1) / 2.0));
+                    pts.Add((float)((p2.Y - (sj.Height - 1) / 2.0) / workScale + (fj.Height - 1) / 2.0));
+                }
+
+                list.Add(new PairSample(i, j, inl.Count, pts.ToArray()));
+            }
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// Ein Bild, das sich nicht sicher einsetzen lässt, oder −1: zu wenig Treffer in stimmigen Paaren (z. B. nur Himmel), ein Bild,
+    /// das die Prüfung als falsch platziert meldete (<see cref="AlignmentCheck.IsMisplacedImage"/>), oder mehr Widersprüche
+    /// (widersprüchliche Paare bzw. laut Lage stark überlappende Nachbarn ohne Treffer) als stimmige Paare. Das schlimmste zuerst;
+    /// ausgelassen wird je Runde eines.
+    /// </summary>
+    private int PickUnplaced(List<PairSample> samples, MatchesInfo?[] pairs, int n, int[] comp, ImageFeatures[] feats, HashSet<int> keepAnyway)
+    {
+        // Stütze nur aus Paaren, die der Bündelausgleich auch verwendet (nicht verworfen)
+        var counts = AlignmentCheck.CountByImage(
+            AlignmentCheck.Evaluate(_cams, samples),
+            e => !_rejectedPairs.Contains(((long)Math.Min(e.A, e.B) << 32) | (uint)Math.Max(e.A, e.B)));
+        var pos = comp.Select((src, k) => (src, k)).ToDictionary(t => t.src, t => t.k);
+        int best = -1, bestBad = -1, bestSupport = int.MaxValue;
+        foreach (var src in comp)
+        {
+            if (keepAnyway.Contains(src))
+            {
+                continue;
+            }
+
+            var (bad, goodPairs, support) = counts.GetValueOrDefault(src);
+
+            // laut Lage stark überlappend (≥ 35 %), beide mit Merkmalen, aber im Abgleich fast keine Treffer
+            var contra = 0;
+            var ca = _cams[pos[src]];
+            foreach (var other in comp)
+            {
+                if (other == src || feats[src].Keypoints.Count < 300 || feats[other].Keypoints.Count < 300)
+                {
+                    continue;
+                }
+
+                var m = pairs[Math.Min(src, other) * n + Math.Max(src, other)];
+                if (m is null || Conf(m) >= 0.3 || OverlapFraction(ca, _cams[pos[other]]) < 0.35)
+                {
+                    continue;
+                }
+
+                contra++;
+            }
+
+            var unsafeImage = support < MinSupportInliers
+                              || AlignmentCheck.IsMisplacedImage(bad, goodPairs)
+                              || (bad + contra >= 2 && bad + contra > goodPairs);
+            if (!unsafeImage)
+            {
+                continue;
+            }
+
+            if (bad + contra > bestBad || (bad + contra == bestBad && support < bestSupport))
+            {
+                best = src;
+                bestBad = bad + contra;
+                bestSupport = support;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>
+    /// Nimmt ein Bild aus der Komposition und behält danach nur die größte über verwendete Paare verbundene Gruppe (ein
+    /// ausgelassenes Brückenbild darf keine zwei unverbundenen Teile hinterlassen). Fiele dabei außer dem Bild mehr als ein
+    /// kleiner Rest weg (über ein Zehntel) oder blieben keine zwei Bilder, bleibt alles, wie es ist (false).
+    /// </summary>
+    private bool TryRemoveFromComposition(ref int[] comp, int victim, MatchesInfo?[] pairs, int n, out List<int> removed)
+    {
+        var keep = comp.Where(s => s != victim).ToArray();
+        var parent = keep.ToDictionary(s => s, s => s);
+        int Find(int x)
+        {
+            while (parent[x] != x)
+            {
+                x = parent[x] = parent[parent[x]];
+            }
+
+            return x;
+        }
+
+        for (var a = 0; a < keep.Length; a++)
+        {
+            for (var b = a + 1; b < keep.Length; b++)
+            {
+                int i = keep[a], j = keep[b];
+                var key = ((long)i << 32) | (uint)j;
+                if (pairs[i * n + j] is { } m && (Conf(m) > ConfThresh || _weakPairs.Contains(key)) && !_rejectedPairs.Contains(key))
+                {
+                    parent[Find(i)] = Find(j);
+                }
+            }
+        }
+
+        var largest = keep.Length == 0 ? [] : keep.GroupBy(Find).OrderByDescending(g => g.Count()).ThenBy(g => g.Min()).First().ToHashSet();
+        removed = comp.Where(s => !largest.Contains(s)).ToList();
+        if (largest.Count < 2 || removed.Count > 1 + comp.Length / 10)
+        {
+            removed = [];
+            return false;
+        }
+
+        var cams = new List<PanoCamera>();
+        var group = new List<int>();
+        for (var k = 0; k < comp.Length; k++)
+        {
+            if (largest.Contains(comp[k]))
+            {
+                cams.Add(_cams[k]);
+                group.Add(_group[k]);
+            }
+        }
+
+        // Gruppen-Nummern lückenlos halten (eine Bildgröße kann ganz wegfallen)
+        var groups = group.Distinct().OrderBy(g => g).ToList();
+        _group = group.Select(g => groups.IndexOf(g)).ToArray();
+        _cams = cams;
+        comp = comp.Where(largest.Contains).ToArray();
+        return true;
+    }
+
+    /// <summary>
+    /// Zahl der Reihen: Bildmitten nach der Neigung sortiert, eine neue Reihe beginnt bei einer Lücke über max(10°, ⅙ der mittleren
+    /// Bildhöhe) — Reihen eines Handy-Schwenks überlappen stark (Hochformat 66° hoch, Reihen ≈ 20° auseinander), das Zittern in
+    /// einer Reihe bleibt darunter. Eine Reihe zählt erst ab zwei Bildern (ein einzelnes Bild nach unten ist keine Reihe).
+    /// </summary>
+    internal static int CountRows(IReadOnlyList<PanoCamera> cams)
+    {
+        if (cams.Count < 2)
+        {
+            return 1;
+        }
+
+        var vFov = cams.Select(c => 2 * Math.Atan(c.Size.Height / 2.0 / c.F) * 180 / Math.PI).OrderBy(v => v).ElementAt(cams.Count / 2);
+        var pitches = cams.Select(c => -Math.Asin(Math.Clamp(c.R.Col(2).Y, -1, 1)) * 180 / Math.PI).OrderBy(v => v).ToList();
+        var rows = 0;
+        var size = 1;
+        for (var k = 1; k <= pitches.Count; k++)
+        {
+            if (k == pitches.Count || pitches[k] - pitches[k - 1] > Math.Max(10, vFov / 6))
+            {
+                if (size >= 2)
+                {
+                    rows++;
+                }
+
+                size = 1;
+            }
+            else
+            {
+                size++;
+            }
+        }
+
+        return Math.Max(1, rows);
     }
 
     /// <summary>DJI: Gierwinkel im Uhrzeigersinn ab Nord, Nickwinkel positiv nach oben, Rollen 0.</summary>
@@ -636,6 +1139,23 @@ internal sealed class PanoAligner
     {
         var idx = comp.Select((src, k) => (src, k)).ToDictionary(t => t.src, t => t.k);
         var obs = new List<Obs>();
+        bool Usable(int i, int j, MatchesInfo m, long key) => !_rejectedPairs.Contains(key) && (Conf(m) > ConfThresh || _weakPairs.Contains(key));
+
+        // Schrittweite je Paar wie bisher für ≈ 300 Beobachtungen, bei vielen Paaren für weniger (Rechenzeit; 0.5.50: mehrere
+        // Reihen, Lückenschluss) — bis 120 Paare unverändert
+        var usable = 0;
+        foreach (var i in comp)
+        {
+            foreach (var j in comp)
+            {
+                if (i < j && pairs[i * n + j] is { } m0 && Usable(i, j, m0, ((long)i << 32) | (uint)j))
+                {
+                    usable++;
+                }
+            }
+        }
+
+        var perPair = Math.Clamp(MaxObservations / Math.Max(1, usable), 80, 300);
         foreach (var i in comp)
         {
             foreach (var j in comp)
@@ -646,7 +1166,7 @@ internal sealed class PanoAligner
                 }
 
                 var key = ((long)i << 32) | (uint)j;
-                if (_rejectedPairs.Contains(key) || (Conf(m) <= ConfThresh && !_weakPairs.Contains(key)))
+                if (!Usable(i, j, m, key))
                 {
                     continue;
                 }
@@ -660,7 +1180,7 @@ internal sealed class PanoAligner
                     }
                 }
 
-                var stride = Math.Max(1, inl.Count / 300);
+                var stride = Math.Max(1, inl.Count / perPair);
                 var s1 = feats[i].ImgSize;
                 var s2 = feats[j].ImgSize;
                 for (var t = 0; t < inl.Count; t += stride)
