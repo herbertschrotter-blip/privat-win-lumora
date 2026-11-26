@@ -83,6 +83,39 @@ public sealed class SeriesRulesTests
     }
 
     [Fact]
+    public void DJI_Ordner_teils_nur_in_OneDrive_bleibt_ein_Lauf_ohne_sicheren_Vorschlag()
+    {
+        // Nachtrag 0.5.54: Kugel-Ordner mit 26 Fotos, 20 lokal (Drohnen-Kamera, Gimbal gelesen) und 6 Platzhalter (noch ohne Kamera und
+        // Zeit) — zerfiel in „Zylinder 0,95, angeboten, ohne OneDrive-Hinweis“ (20) und „Automatisch“ (6)
+        var all = DjiPhotos(26, gimbal: true);
+        var photos = all.Take(20).Concat(all.Skip(20).Select(p => p with { Camera = null, CapturedAt = null, Details = null, Access = SeriesPhotoAccess.OnlineOnly })).ToList();
+
+        var runs = SeriesDetector.FindRuns("100_0001", photos, Settings).Runs;
+
+        var run = runs.Should().ContainSingle("ein Ordner, ein Panorama").Subject;
+        run.Kind.Should().Be(SeriesRunKind.DjiFolder);
+        run.Photos.Should().HaveCount(26);
+        var series = SeriesClassifier.Classify(run, null, Settings)!;
+        series.Projection.Should().Be(PanoramaProjection.Auto, "Gimbal nur für 20 von 26 (< 80 %) — keine Aufnahmeart aus einem Teil");
+        series.Reasons.Should().Contain(["online-only:6", SeriesReasons.NoSuggestion]);
+        series.Confidence.Should().BeLessThan(SeriesLimits.OfferThreshold, "kein Ein-Klick, kein Stapel");
+        series.Items.Should().HaveCount(26);
+
+        // Gimbal für ≥ 80 % des Laufs (21 von 26): Aufnahmeart aus dem Gimbal, der Hinweis bleibt
+        var mostly = all.Take(21).Concat(all.Skip(21).Select(p => p with { Camera = null, Details = null, Access = SeriesPhotoAccess.OnlineOnly })).ToList();
+        var known = SeriesClassifier.Classify(SeriesDetector.FindRuns("100_0001", mostly, Settings).Runs.Single(), null, Settings)!;
+        known.Reasons.Should().Contain([SeriesReasons.Gimbal, "online-only:5"]);
+        known.Projection.Should().NotBe(PanoramaProjection.Auto);
+
+        // eine andere Kamera im DJI-Ordner bleibt draußen und läuft über die normale Erkennung
+        var phone = HandPhotos([0, 1, 2], firstId: 500).Select(p => p with { CapturedAt = p.CapturedAt!.Value.AddHours(1) }).ToList();
+        var mixed = SeriesDetector.FindRuns("100_0001", [.. photos, .. phone], Settings).Runs;
+        mixed.Should().HaveCount(2);
+        mixed.Single(r => r.Kind == SeriesRunKind.DjiFolder).Photos.Should().HaveCount(26);
+        mixed.Single(r => r.Kind == SeriesRunKind.Tight).Photos.Select(p => p.FileId).Should().Equal(500, 501, 502);
+    }
+
+    [Fact]
     public void RAW_mit_JPEG_Geschwister_zaehlt_einmal_und_breite_Dateien_sind_keine_Quelle()
     {
         var jpgs = HandPhotos([0, 1, 2, 3], width: 4000, height: 3000);
@@ -317,6 +350,26 @@ public sealed class SeriesRulesTests
     }
 
     [Fact]
+    public void Abgleich_hinzugefuegt_geht_vor_erkannt()
+    {
+        // Nachtrag 0.5.54: Foto 1 von Serie A zu Serie B hinzugefügt — die nächste Erkennung findet es wieder in A; es bleibt in B
+        var a = new StoredSeries(1, SeriesState.Seen, [new(1, SeriesItemOrigin.Excluded, 0, null), new(2, SeriesItemOrigin.Detected, 1, null), new(3, SeriesItemOrigin.Detected, 2, null)], "s", SeriesKind.Burst);
+        var b = new StoredSeries(2, SeriesState.New, [new(4, SeriesItemOrigin.Detected, 0, null), new(5, SeriesItemOrigin.Detected, 1, null), new(6, SeriesItemOrigin.Detected, 2, null), new(1, SeriesItemOrigin.Added, 3, null)], "s", SeriesKind.Burst);
+        var folder = Enumerable.Range(1, 6).ToHashSet();
+
+        var plan = SeriesReconciler.Plan([a, b], [Detected(1, 2, 3), Detected(4, 5, 6)], folder);
+
+        plan.Keep.Single(p => p.ExistingId == 2).Items.Should().Contain(i => i.FileId == 1 && i.Origin == SeriesItemOrigin.Added);
+        plan.Keep.Single(p => p.ExistingId == 1).Items.Where(i => i.Origin != SeriesItemOrigin.Excluded).Select(i => i.FileId).Should().Equal([2, 3]);
+
+        // auch ohne die Ausnahme in A (Altbestand): das hinzugefügte Foto gehört B, nicht der größeren erkannten Serie
+        var legacy = a with { Items = [new(1, SeriesItemOrigin.Detected, 0, null), new(2, SeriesItemOrigin.Detected, 1, null), new(3, SeriesItemOrigin.Detected, 2, null)] };
+        var again = SeriesReconciler.Plan([legacy, b], [Detected(1, 2, 3, 7), Detected(4, 5, 6)], new HashSet<int>([.. folder, 7]));
+        again.Keep.Single(p => p.ExistingId == 1).Items.Select(i => i.FileId).Should().Equal([2, 3, 7]);
+        again.Keep.Single(p => p.ExistingId == 2).Items.Select(i => i.FileId).Should().Contain(1);
+    }
+
+    [Fact]
     public void Vorhandenes_Ergebnis_breit_oder_mehr_Pixel_aber_kein_Sensor_Format()
     {
         var sources = HandPhotos(Every(1, 5), width: 4032, height: 2268);
@@ -342,6 +395,19 @@ public sealed class SeriesRulesTests
         series.Kind.Should().Be(SeriesKind.Burst);
         series.Reasons.Should().Contain(SeriesReasons.NoImageCheck, "wie ohne Hilfsprozess — nicht „geprüft, überlappt nicht“");
     }
+    [Fact]
+    public void Ordner_Stand_traegt_nur_online_und_lokal_Nachzuholendes_als_Anhang()
+    {
+        const string signature = "26:30:1749888000:26:45496.5:26|v1|k*b2p15m3";
+        var stored = SeriesFolderState.Compose(signature, notLocal: 6, incomplete: 2);
+        stored.Should().Be(signature + "|o6|r2");
+        var state = new SeriesFolderState(1, 1, @"C:\x\100_0001", 26, signature, stored);
+        (state.StoredBase, state.StoredNotLocal, state.StoredIncomplete).Should().Be((signature, 6, 2));
+        var plain = state with { Stored = SeriesFolderState.Compose(signature, 0, 0) };
+        (plain.StoredBase, plain.StoredNotLocal, plain.StoredIncomplete).Should().Be((signature, 0, 0));
+        (state with { Stored = signature + "|o9" }).StoredNotLocal.Should().Be(9, "Stand aus 0.5.52/0.5.53 bleibt lesbar");
+    }
+
     [Fact]
     public void Signatur_haengt_nur_an_den_Fotos()
         => SeriesReconciler.Signature([3, 1, 2]).Should().Be(SeriesReconciler.Signature([1, 2, 3])).And.NotBe(SeriesReconciler.Signature([1, 2, 4])).And.HaveLength(12);

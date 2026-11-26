@@ -55,8 +55,12 @@ internal static class WindowCapture
     }
 
     /// <summary>
-    /// Fenster samt offener Popups (Rechtsklick-Menü, Untermenü) als PNG: RenderTargetBitmap sieht nur den Visualbaum des
-    /// Fensters, Popups leben in eigenen Fenstern — sie werden an ihrer Bildschirm-Lage dazugezeichnet (ADR-0078, Rauchtest).
+    /// Fenster samt offener Popups (Rechtsklick-Menü, Untermenü, Flyout) als PNG: RenderTargetBitmap sieht nur den Visualbaum des
+    /// Fensters, Popups leben in eigenen Fenstern — sie werden an ihrer Bildschirm-Lage dazugezeichnet (ADR-0078, Rauchtest). Gezeichnet
+    /// wird das ganze Popup-Fenster (Wurzel seines Visualbaums) mit festem Ausschnitt in eigenen Koordinaten: so, wie es auf dem
+    /// Bildschirm steht. Bis 0.5.53 war es das Kind mit einem <see cref="VisualBrush"/> ohne festen Ausschnitt — dessen Inhalt reicht
+    /// mit einem Schatten-Effekt über das Element hinaus, das Bild rückte um die Schattenbreite nach rechts und wurde am rechten Rand
+    /// abgeschnitten (das scheinbar abgeschnittene Flyout „Serien“, Nachtrag 0.5.54).
     /// </summary>
     public static string? TrySaveWithPopups(Window window, string path, IEnumerable<FrameworkElement> popups)
     {
@@ -78,10 +82,15 @@ internal static class WindowCapture
             context.DrawRectangle(new VisualBrush(window) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, width, height));
             foreach (var popup in popups.Where(p => p.IsVisible && p.ActualWidth > 0 && p.ActualHeight > 0))
             {
-                var at = popup.PointToScreen(new Point(0, 0));
-                var rect = new Rect((at.X - origin.X) / dpi.DpiScaleX, (at.Y - origin.Y) / dpi.DpiScaleY, popup.ActualWidth, popup.ActualHeight);
-                context.DrawRectangle(ThemeFallbackBackground(), null, rect);
-                context.DrawRectangle(new VisualBrush(popup) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, rect);
+                var root = PresentationSource.FromVisual(popup)?.RootVisual as FrameworkElement ?? popup;
+                var at = root.PointToScreen(new Point(0, 0));
+                var rect = new Rect((at.X - origin.X) / dpi.DpiScaleX, (at.Y - origin.Y) / dpi.DpiScaleY, root.ActualWidth, root.ActualHeight);
+                context.DrawRectangle(new VisualBrush(root)
+                {
+                    Stretch = Stretch.None,
+                    ViewboxUnits = BrushMappingMode.Absolute,
+                    Viewbox = new Rect(0, 0, root.ActualWidth, root.ActualHeight),
+                }, null, rect);
             }
         }
 

@@ -83,6 +83,10 @@ public sealed class SeriesIndexService : ISeriesIndexService, IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly Lock _statusLock = new();
     private readonly ConcurrentDictionary<int, byte> _forced = new();
+    private readonly ConcurrentDictionary<int, int> _failures = new(); // Fehlschläge je Ordner in dieser Sitzung
+
+    /// <summary>So oft darf ein Ordner in einer Sitzung scheitern; danach ruht er bis zum nächsten Start (Nachtrag 0.5.54).</summary>
+    internal const int MaxFolderFailures = 3;
     private SeriesIndexStatus _status = SeriesIndexStatus.Idle;
     private DateTime _lastStatusUtc;
     private int _started;
@@ -292,7 +296,11 @@ public sealed class SeriesIndexService : ISeriesIndexService, IDisposable
             var offline = await LoadOfflineRootsAsync(token).ConfigureAwait(false);
             var states = await Task.Run(() => SeriesCatalog.LoadFolderStates(reader, settings.DetectionFingerprint), token).ConfigureAwait(false);
             var first = Volatile.Read(ref _firstPassDone) == 0; // erst nach einem vollständigen Durchgang gesetzt (unten)
-            var todo = states.Where(s => s.StoredBase != s.Signature || (first && s.StoredNotLocal > 0) || _forced.ContainsKey(s.FolderId)).ToList();
+            // erster Durchgang der Sitzung: auch Ordner mit Fotos nur online („|o“) und mit lokal Nachzuholendem („|r“: gesperrte Datei,
+            // Bildprüfung ausgefallen — Nachtrag 0.5.54)
+            var todo = states.Where(s => s.StoredBase != s.Signature || (first && (s.StoredNotLocal > 0 || s.StoredIncomplete > 0)) || _forced.ContainsKey(s.FolderId))
+                .Where(s => _failures.GetValueOrDefault(s.FolderId) < MaxFolderFailures) // nach mehreren Fehlschlägen ruht der Ordner bis zur nächsten Sitzung
+                .ToList();
             if (todo.Count == 0)
             {
                 Volatile.Write(ref _firstPassDone, 1);
@@ -335,16 +343,24 @@ public sealed class SeriesIndexService : ISeriesIndexService, IDisposable
                         }
 
                         _forced.TryRemove(folder.FolderId, out _);
+                        _failures.TryRemove(folder.FolderId, out _);
                     }
                     catch (FolderInterruptedException)
                     {
                         counts.Yields++;
                         break; // pausiert mitten im Ordner: Spur abgeben, derselbe Ordner kommt später noch einmal (nichts geschrieben)
                     }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or (SqliteException and not { SqliteErrorCode: 5 or 6 }) or FormatException or ArgumentException)
+                    catch (Exception ex) when (IsFolderFailure(ex, token))
                     {
-                        // ein Ordner scheitert (z. B. Fremdschlüssel nach gleichzeitigem Löschen): beim nächsten Durchgang noch einmal
-                        _logger.LogInformation("Serien: Ordner {FolderId} nicht erkannt ({Error})", folder.FolderId, ex.GetType().Name);
+                        // ein Ordner scheitert (z. B. Fremdschlüssel nach gleichzeitigem Löschen, unerwarteter Fehler): nichts geschrieben,
+                        // kein neuer Stand — ein späterer Durchgang versucht ihn noch einmal (vorgemerkt), dieser läuft mit den übrigen
+                        // Ordnern weiter (Nachtrag 0.5.54); nach MaxFolderFailures ruht er bis zur nächsten Sitzung (kein Dauer-Neuversuch)
+                        _forced[folder.FolderId] = 0;
+                        var failures = _failures.AddOrUpdate(folder.FolderId, 1, (_, n) => n + 1);
+                        _logger.Log(failures is 1 or MaxFolderFailures ? LogLevel.Warning : LogLevel.Debug,
+                            "Serien: Ordner {FolderId} nicht erkannt ({Error}, {Count}. Mal) — {Next}", folder.FolderId, ex.GetType().Name, failures,
+                            failures >= MaxFolderFailures ? "ruht bis zum nächsten Start" : "später neu");
+                        _logger.LogDebug(ex, "Serien: Fehler im Ordner {FolderId}", folder.FolderId); // Meldung kann Pfade enthalten: nur Debug
                     }
 
                     counts.LongestFolder = TimeSpan.FromTicks(Math.Max(counts.LongestFolder.Ticks, folderClock.Elapsed.Ticks));
@@ -422,6 +438,7 @@ public sealed class SeriesIndexService : ISeriesIndexService, IDisposable
         var rootOffline = offline.Count > 0 && IsUnderAny(Path.TrimEndingDirectorySeparator(folder.Path) + Path.DirectorySeparatorChar, offline);
         var newDetails = new List<(int FileId, DateTime Modified, CaptureDetails Details)>();
         var updated = new Dictionary<int, SeriesPhoto>(candidates.Count);
+        var incomplete = 0; // lokal Nachzuholendes (gesperrte Datei, Bildprüfung ausgefallen): Anhang „|r“ — die nächste Sitzung prüft neu
         foreach (var chunk in candidates.Chunk(YieldEvery))
         {
             await YieldToForegroundAsync(counts, ct).ConfigureAwait(false); // Vorrang auch mitten in einem großen Ordner (Dateiköpfe einer Festplatte)
@@ -442,9 +459,13 @@ public sealed class SeriesIndexService : ISeriesIndexService, IDisposable
                     counts.DetailsRead++;
                     if (read is not null || opened)
                     {
-                        // gelesen — auch „nichts gefunden“ merken; nicht lesbar (gesperrt, Fehler): beim nächsten Durchgang noch einmal
+                        // gelesen — auch „nichts gefunden“ merken
                         details = read ?? CaptureDetails.Empty;
                         newDetails.Add((id, row.ModifiedAtUtc, details.Value));
+                    }
+                    else
+                    {
+                        incomplete++; // nicht lesbar (gesperrt, Fehler): nichts merken, die nächste Sitzung versucht es noch einmal
                     }
                 }
                 else if (access != SeriesPhotoAccess.Local)
@@ -482,7 +503,12 @@ public sealed class SeriesIndexService : ISeriesIndexService, IDisposable
             }
 
             await YieldToForegroundAsync(counts, ct).ConfigureAwait(false);
-            var pairs = await OverlapAsync(reader, folder.LibraryId, run, byId, counts, ct).ConfigureAwait(false);
+            var (pairs, retry) = await OverlapAsync(reader, folder.LibraryId, run, byId, counts, ct).ConfigureAwait(false);
+            if (retry)
+            {
+                incomplete++; // Bildprüfung ausgefallen, obwohl lokal möglich (Hilfsprozess aus, Vorschaubilder fehlen bzw. unlesbar)
+            }
+
             var result = pairs is null ? pre : SeriesClassifier.Classify(run, pairs, settings);
             if (result is not null)
             {
@@ -490,30 +516,39 @@ public sealed class SeriesIndexService : ISeriesIndexService, IDisposable
             }
         }
 
-        var stored = await Task.Run(() => SeriesCatalog.LoadStored(reader, folder.FolderId), ct).ConfigureAwait(false);
-        var inFolder = await Task.Run(() => SeriesCatalog.LoadFolderFileIds(reader, folder.FolderId), ct).ConfigureAwait(false); // auch „fehlt“ (Handarbeit bleibt)
-        var plan = SeriesReconciler.Plan(stored.Select(s => s.Series).ToList(), detected, inFolder);
-        var before = stored.ToDictionary(s => s.Series.Id, s => s.Fields);
         var notLocal = updated.Values.Count(p => p.Access != SeriesPhotoAccess.Local);
         return await Task.Run(async () =>
         {
             var now = DateTime.UtcNow;
             using var writer = _factory.OpenSqliteConnection();
             using var tx = await _factory.BusyRetry.BeginTransactionAsync(writer, ct).ConfigureAwait(false);
+
+            // gespeicherte Serien und Ordnerinhalt erst in der Schreib-Transaktion lesen (Nachtrag 0.5.54): eine gleichzeitige Änderung
+            // des Benutzers („herausnehmen“, „hinzufügen“, „Keine Serie“, Rückgängig) ist dann entweder schon da oder wartet auf uns —
+            // ein älterer Stand kann sie nicht mehr überschreiben. Kosten: zwei kleine Abfragen über Indizes, der Abgleich ist rein.
+            var stored = SeriesCatalog.LoadStored(writer, folder.FolderId, tx);
+            var inFolder = SeriesCatalog.LoadFolderFileIds(writer, folder.FolderId, tx); // auch „fehlt“ (Handarbeit bleibt)
+            var plan = SeriesReconciler.Plan(stored.Select(s => s.Series).ToList(), detected, inFolder);
+            var before = stored.ToDictionary(s => s.Series.Id, s => s.Fields);
             SeriesCatalog.WriteDetails(writer, tx, newDetails, now);
             var (changed, written) = SeriesCatalog.WritePlan(writer, tx, folder, plan, before, now);
             var existing = new List<int>();
             foreach (var (planned, id) in written)
             {
-                if (planned.Detected is { Kind: SeriesKind.Panorama } d && d.Camera is { } camera && d.First is { } from && d.Last is { } to)
+                // schon vorhandene Ergebnisse nur für offene Panoramen — nicht für „Keine Serie“ (Nachtrag 0.5.54)
+                if (planned.State != SeriesState.Dismissed && planned.Detected is { Kind: SeriesKind.Panorama } d && d.Camera is { } camera && d.First is { } from && d.Last is { } to)
                 {
-                    var sources = planned.Items.Where(i => i.Origin != SeriesItemOrigin.Excluded).OrderBy(i => i.Position).Select(i => i.FileId).ToList();
+                    // Quellen: nur Fotos, die die Erkennung im Ordner kennt — ohne „fehlt“-markierte, Ergebnisse und Fassungen, die
+                    // über „hinzufügen“ in der Serie stehen können (sonst KeyNotFoundException, Nachtrag 0.5.54)
+                    var reference = planned.Items.Where(i => i.Origin != SeriesItemOrigin.Excluded).OrderBy(i => i.Position)
+                        .Select(i => updated.TryGetValue(i.FileId, out var p) ? p : byId.GetValueOrDefault(i.FileId)?.Photo)
+                        .OfType<SeriesPhoto>().ToList();
+                    var sources = reference.Select(p => p.FileId).ToList();
                     if (sources.Count < 2)
                     {
                         continue;
                     }
 
-                    var reference = sources.Select(s => updated.TryGetValue(s, out var p) ? p : byId[s].Photo).ToList();
                     foreach (var candidate in SeriesCatalog.LoadResultCandidates(writer, tx, folder.LibraryId, camera, from - SeriesLimits.ExistingResultSlack, to + SeriesLimits.ExistingResultSlack))
                     {
                         if (IsWideResult(candidate, reference, () => SeriesCatalog.CountSameDimensions(writer, tx, folder.LibraryId, camera, candidate.Width ?? 0, candidate.Height ?? 0, candidate.FileId))
@@ -526,7 +561,7 @@ public sealed class SeriesIndexService : ISeriesIndexService, IDisposable
                 }
             }
 
-            SeriesCatalog.WriteFolderScan(writer, tx, folder.FolderId, folder.Signature, notLocal, now);
+            SeriesCatalog.WriteFolderScan(writer, tx, folder.FolderId, folder.Signature, notLocal, now, incomplete);
             tx.Commit();
             return new FolderOutcome(changed, existing);
         }, ct).ConfigureAwait(false);
@@ -551,20 +586,28 @@ public sealed class SeriesIndexService : ISeriesIndexService, IDisposable
                && (sameDimensions is null || sameDimensions() < SeriesLimits.SensorFormatMinFiles);
     }
 
-    /// <summary>Stufe C für einen Lauf: Vorschaubilder der Nachbarn (fehlende auf Vorrat erzeugen, nur lokal) und ORB-Abgleich; null = nicht möglich.</summary>
-    private async Task<IReadOnlyList<OverlapMeasurement?>?> OverlapAsync(SqliteConnection reader, int libraryId, SeriesRun run,
+    /// <summary>
+    /// Stufe C für einen Lauf: Vorschaubilder der Nachbarn (fehlende auf Vorrat erzeugen, nur lokal) und ORB-Abgleich; <c>Pairs</c> null =
+    /// nicht möglich. <c>Retry</c> (Nachtrag 0.5.54): ausgefallen, obwohl ein Nachbarpaar lokal liegt (Hilfsprozess aus, Vorschaubilder
+    /// fehlen bzw. unlesbar) — die nächste Sitzung prüft neu; nicht, wenn kein Nachbarpaar lokal liegt (das holt „|o“ nach) bzw. ohne
+    /// Bildprüfung überhaupt.
+    /// </summary>
+    private async Task<(IReadOnlyList<OverlapMeasurement?>? Pairs, bool Retry)> OverlapAsync(SqliteConnection reader, int libraryId, SeriesRun run,
         Dictionary<int, SeriesPhotoRow> rows, PassCounts counts, CancellationToken ct)
     {
-        if (_overlap is not { IsAvailable: true })
+        var localPair = Enumerable.Range(1, Math.Max(0, run.Photos.Count - 1))
+            .Any(i => run.Photos[i - 1].Access == SeriesPhotoAccess.Local && run.Photos[i].Access == SeriesPhotoAccess.Local);
+        if (_overlap is null || !localPair)
         {
-            return null;
+            return (null, false);
+        }
+
+        if (!_overlap.IsAvailable)
+        {
+            return (null, true);
         }
 
         var local = run.Photos.Where(p => p.Access == SeriesPhotoAccess.Local).Select(p => p.FileId).ToList();
-        if (local.Count < 2)
-        {
-            return null;
-        }
 
         var thumbs = await Task.Run(() => SeriesCatalog.LoadThumbnails(reader, local, ThumbnailService.Size), ct).ConfigureAwait(false);
         var missing = local.Where(id => !thumbs.TryGetValue(id, out var path) || !File.Exists(path)).ToList();
@@ -573,8 +616,7 @@ public sealed class SeriesIndexService : ISeriesIndexService, IDisposable
             foreach (var id in missing)
             {
                 ct.ThrowIfCancellationRequested();
-                var row = rows[id];
-                if (!CloudFiles.IsLocallyAvailable(row.FullPath))
+                if (!rows.TryGetValue(id, out var row) || !CloudFiles.IsLocallyAvailable(row.FullPath))
                 {
                     continue; // inzwischen nur online: nie das Original lesen
                 }
@@ -601,13 +643,13 @@ public sealed class SeriesIndexService : ISeriesIndexService, IDisposable
 
         if (pairs.Count == 0)
         {
-            return null;
+            return (null, true); // Vorschaubilder fehlen
         }
 
         var measured = await _overlap.MeasureAsync(pairs, ct).ConfigureAwait(false);
         if (measured.All(m => m is null || m.Unreadable))
         {
-            return null; // nicht prüfbar (Vorschaubilder unlesbar, Hilfsprozess weg) — wie ohne Stufe C
+            return (null, true); // nicht prüfbar (Vorschaubilder unlesbar, Hilfsprozess weg) — wie ohne Stufe C
         }
 
         counts.OverlapPairs += pairs.Count;
@@ -617,7 +659,7 @@ public sealed class SeriesIndexService : ISeriesIndexService, IDisposable
             result[slots[k]] = measured[k];
         }
 
-        return result;
+        return (result, false);
     }
 
     /// <summary>
@@ -731,6 +773,16 @@ public sealed class SeriesIndexService : ISeriesIndexService, IDisposable
             counts.SinceCheck.Restart();
         }
     }
+
+    /// <summary>
+    /// Scheitert nur dieser Ordner (Nachtrag 0.5.54)? Alles außer Abbruch, gesperrtem bzw. umziehendem Katalog und Speichermangel — die
+    /// beenden bzw. wiederholen den ganzen Durchgang (<see cref="RunPassSafelyAsync"/>).
+    /// </summary>
+    private static bool IsFolderFailure(Exception ex, CancellationToken token)
+        => !(ex is OperationCanceledException && token.IsCancellationRequested)
+           && ex is not (FolderInterruptedException or DatabaseSuspendedException or OutOfMemoryException)
+           && ex.InnerException is not DatabaseSuspendedException
+           && !SqliteBusyRetry.IsBusy(ex);
 
     /// <summary>Darf der nächste Ordner beginnen? Planer (Pause, Einlesen, Umzug, Vorrang, wichtigere Dateiaufgabe wartet), sonst Scan-Sperre.</summary>
     private bool MayContinue(int libraryId)

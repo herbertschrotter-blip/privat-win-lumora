@@ -8,7 +8,8 @@ namespace Lumora.Imaging.Series;
 /// <summary>
 /// Arten und Vorschläge (ADR-0078 Punkt 4, <c>SeriesClassifier</c>): bewertet einen Lauf aus Stufe A mit den Aufnahmeangaben aus
 /// Stufe B und — bei Handserien ohne Gimbal — der Bildprüfung aus Stufe C. Rein (keine Datei, kein Katalog); Gründe als Codes.
-/// Sicherheit: DJI + Gimbal 0,95, DJI nach Bildzahl 0,8 (unbekannte Zahl 0,6, „Automatisch“), Panorama aus der Hand 0,6–0,8,
+/// Sicherheit: DJI + Gimbal (≥ 80 % des Laufs) 0,95, DJI nach Bildzahl 0,8 (unbekannte Zahl bzw. Gimbal nur für einen Teil 0,6,
+/// „Automatisch“), Panorama aus der Hand 0,6–0,8,
 /// Belichtungsreihe 0,8–0,9, Serienbild 0,8 (ohne Bildprüfung 0,6), Fokusreihe 0,75, Intervall 0,8; Fotos nur in OneDrive bzw.
 /// auf nicht erreichbaren Laufwerken senken sie um 0,1. Unter <see cref="SeriesLimits.StoreThreshold"/> wird nichts gespeichert —
 /// außer DJI-Ordnern, die immer Kandidat sind.
@@ -57,7 +58,6 @@ public static class SeriesClassifier
             reasons.Add(SeriesReasons.With(SeriesReasons.Copies, copies));
         }
 
-        var local = photos.Count(p => p.Access == SeriesPhotoAccess.Local);
         var withGimbal = photos.Where(p => p.Details is { HasGimbal: true }).ToList();
         var gimbals = withGimbal.Select(p => Gimbal(p.Details!.Value)).ToList();
         double confidence;
@@ -65,7 +65,10 @@ public static class SeriesClassifier
         var kind = SeriesKind.Panorama;
         var method = MergeMethod.Panorama;
         IReadOnlyList<DetectedSeriesItem> items;
-        if (gimbals.Count >= 2 && gimbals.Count >= 0.8 * Math.Max(1, local))
+
+        // Aufnahmeart aus dem Gimbal nur, wenn er für ≥ 80 % der Fotos DES LAUFS bekannt ist (Nachtrag 0.5.54; vorher: der lokalen) —
+        // 20 gelesene von 26 sagen über die fehlenden Reihen nichts
+        if (gimbals.Count >= 2 && gimbals.Count >= 0.8 * n)
         {
             var bracket = settings.Detects(SeriesKind.PanoramaBracket) ? BracketCycle(withGimbal) : null;
             var tops = PanoramaLayoutGuesser.RowTops(gimbals.Select(g => g.Pitch));
@@ -93,7 +96,9 @@ public static class SeriesClassifier
         }
         else
         {
-            projection = PanoramaLayoutGuesser.ByDjiCount(n);
+            // Gimbal nur für einen Teil bekannt: „Automatisch“ (weder die Winkel des Teils noch die Bildzahl sind sicher); ganz ohne
+            // Gimbal (alles nur online bzw. ohne XMP) wie bisher nach Bildzahl
+            projection = gimbals.Count > 0 ? PanoramaProjection.Auto : PanoramaLayoutGuesser.ByDjiCount(n);
             confidence = projection == PanoramaProjection.Auto ? 0.6 : 0.8;
             items = photos.Select(p => new DetectedSeriesItem(p.FileId, p.Time)).ToList();
         }

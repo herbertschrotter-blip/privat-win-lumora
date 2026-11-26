@@ -656,7 +656,7 @@ public sealed partial class GallerySeriesViewModel : ObservableObject
         {
             var added = await _series.AddItemsAsync(seriesId, fileIds).ConfigureAwait(true);
             _host.ShowStatus(added == 0
-                ? "Nichts hinzugefügt — eine Serie nimmt nur Fotos aus ihrem eigenen Ordner."
+                ? "Nichts hinzugefügt — eine Serie nimmt nur vorhandene Einzelbilder aus ihrem eigenen Ordner (keine Ergebnisse, keine Fassungen)."
                 : SeriesTexts.Photos(added) + " zur Serie hinzugefügt.");
             if (OpenSeries?.Id == seriesId)
             {

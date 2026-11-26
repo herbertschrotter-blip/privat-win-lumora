@@ -24,8 +24,14 @@ public sealed record MergedPhotoInfo(
     int BatchId,
     int? SeriesId)
 {
+    /// <summary><see cref="Tools"/> eines schon vorhandenen Ergebnisses, das die Serien-Erkennung zugeordnet hat (eigene Datei, kein Rezept).</summary>
+    public const string ExternalTools = "extern";
+
     /// <summary>Quellen, die nicht mehr in der Bibliothek sind (entfernt oder „fehlt“).</summary>
     public int MissingSources => Math.Max(0, SourceCount - Sources.Count(s => !s.Missing));
+
+    /// <summary>Schon vorhandenes Ergebnis aus einem anderen Programm (zugeordnet, nicht in Lumora gerechnet).</summary>
+    public bool IsExternal => Tools == ExternalTools;
 }
 
 /// <summary>Liest zusammengefügte Ergebnisse und ihre Quellen (ADR-0078) für Marke, Lightbox und „Suchen ▸“.</summary>

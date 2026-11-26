@@ -70,7 +70,9 @@ public sealed partial class LightboxViewModel
             }
 
             MergeInfo = info;
-            var recipe = MergeRecipe.FromJson(info.RecipeJson);
+            // schon vorhandenes Ergebnis aus einem anderen Programm (Serien-Erkennung, Tools „extern“): kein Rezept auswerten (Nachtrag 0.5.54)
+            var external = info.IsExternal;
+            var recipe = external ? null : MergeRecipe.FromJson(info.RecipeJson);
             var de = CultureInfo.GetCultureInfo("de-DE");
             MergeInfoRows.Add(new LightboxInfoRow("Verfahren", MergeTexts.Method(info.Method)));
             if (info.Projection is { } p)
@@ -89,11 +91,13 @@ public sealed partial class LightboxViewModel
                 }
             }
 
-            MergeInfoRows.Add(new LightboxInfoRow("Quelle", "JPEG"));
+            MergeInfoRows.Add(new LightboxInfoRow("Quelle", external ? "anderes Programm · von der Serien-Erkennung zugeordnet" : "JPEG"));
             var missing = info.MissingSources;
             MergeInfoRows.Add(new LightboxInfoRow("Quellen", string.Create(de, $"{info.SourceCount:N0} · ")
                 + (missing == 0 ? "alle vorhanden" : string.Create(de, $"{missing:N0} nicht mehr in der Bibliothek"))));
-            MergeInfoRows.Add(new LightboxInfoRow("Erstellt", info.CreatedAtUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm", de) + (recipe?.App is { Length: > 0 } app ? " mit " + app : string.Empty)));
+            var when = info.CreatedAtUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm", de);
+            MergeInfoRows.Add(new LightboxInfoRow("Erstellt", external ? "mit einem anderen Programm · zugeordnet " + when
+                : when + (recipe?.App is { Length: > 0 } app ? " mit " + app : string.Empty)));
         }
         catch (Exception ex)
         {

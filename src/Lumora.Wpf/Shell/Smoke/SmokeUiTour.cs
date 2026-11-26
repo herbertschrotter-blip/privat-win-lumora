@@ -157,15 +157,32 @@ internal static class SmokeUiTour
             await UntilAsync(() => ApplicationThemeManager.GetAppTheme() == ApplicationTheme.Light, "Hell").ConfigureAwait(true);
         }
 
-        // Flyout
+        // Flyout: hell und dunkel, 1440 px und schmaler (1100 px) — mit Lage im Fenster (Nachtrag 0.5.54)
         var dropDown = Find<SeriesFilterDropDown>(FindGallery(main));
         if (dropDown is not null)
         {
-            dropDown.IsFlyoutOpen = true;
-            await Task.Delay(1500).ConfigureAwait(true);
-            await Idle().ConfigureAwait(true);
-            WindowCapture.TrySaveWithPopups(main, Path.Combine(shots, "03-flyout-hell.png"), [dropDown.FlyoutContent!]);
-            dropDown.IsFlyoutOpen = false;
+            foreach (var width in new[] { 1440.0, 1100.0 })
+            {
+                main.WindowState = WindowState.Normal; // ein maximiertes Fenster änderte seine Breite nicht
+                main.Width = width;
+                await SettleAsync(gallery).ConfigureAwait(true);
+                foreach (var dark in new[] { false, true })
+                {
+                    await SetThemeAsync(theme, dark).ConfigureAwait(true);
+                    dropDown.IsFlyoutOpen = true;
+                    await Task.Delay(1500).ConfigureAwait(true);
+                    await Idle().ConfigureAwait(true);
+                    var name = Inv($"03-flyout-{(dark ? "dunkel" : "hell")}-{width:0}.png");
+                    WindowCapture.TrySaveWithPopups(main, Path.Combine(shots, name), [dropDown.FlyoutContent!]);
+                    report.AppendLine(Inv($"Flyout bei {main.ActualWidth:0} px {(dark ? "dunkel" : "hell")}: ") + FlyoutPlacement(main, dropDown.FlyoutContent!));
+                    dropDown.IsFlyoutOpen = false;
+                    await Idle().ConfigureAwait(true);
+                }
+            }
+
+            main.Width = 1440;
+            await SetThemeAsync(theme, dark: false).ConfigureAwait(true);
+            await SettleAsync(gallery).ConfigureAwait(true);
         }
 
         // Eine Kachel je Serie (ganze Bibliothek, offen)
@@ -178,7 +195,9 @@ internal static class SmokeUiTour
         await gallery.RefreshSeriesMarksAsync().ConfigureAwait(true);
         await view.RefreshAsync().ConfigureAwait(true); // SetFilter lädt die Zahlen nicht — sonst bliebe „sichtbar für den Stapel“ auf dem alten Stand
         await Shot(main, Path.Combine(shots, "04-eine-kachel-je-serie-hell.png")).ConfigureAwait(true);
-        report.AppendLine(Inv($"Eine Kachel je Serie (offen): {gallery.TotalCount} Titelkacheln; sichtbar für den Stapel: {view.VisibleCount}"));
+        var forStack = (await series.ListAsync(new SeriesQuery(new SeriesScope(libraryId), State: SeriesStateFilter.Open)).ConfigureAwait(true))
+            .Count(s => s.CanQuickMerge && !s.IsMerged);
+        report.AppendLine(Inv($"Eine Kachel je Serie (offen): {gallery.TotalCount} Titelkacheln; sichtbar für den Stapel: {view.VisibleCount} (Gegenprobe über die Liste: {forStack})"));
 
         // Serien-Leiste: erste Serie mit Ein-Klick
         var cover = gallery.CurrentPage.FirstOrDefault(i => i.CanQuickMergeSeries) ?? gallery.CurrentPage.FirstOrDefault(i => i.SeriesMark is not null);
@@ -283,6 +302,29 @@ internal static class SmokeUiTour
         await Task.Delay(700).ConfigureAwait(true);
         await Idle().ConfigureAwait(true);
         WindowCapture.TrySave(window, path);
+    }
+
+    private static async Task SetThemeAsync(IThemeService theme, bool dark)
+    {
+        await theme.SetModeAsync(dark ? AppThemeMode.Dark : AppThemeMode.Light).ConfigureAwait(true);
+        var wanted = dark ? ApplicationTheme.Dark : ApplicationTheme.Light;
+        await UntilAsync(() => ApplicationThemeManager.GetAppTheme() == wanted, dark ? "Dunkel" : "Hell").ConfigureAwait(true);
+    }
+
+    /// <summary>Lage des Flyouts im Fenster (nur Zahlen): linker und rechter Rand in DIP, ganz im Fenster ja/nein.</summary>
+    private static string FlyoutPlacement(Window main, FrameworkElement content)
+    {
+        if (PresentationSource.FromVisual(content)?.RootVisual is not FrameworkElement root || !root.IsVisible)
+        {
+            return "nicht offen";
+        }
+
+        var dpi = VisualTreeHelper.GetDpi(main);
+        var origin = main.PointToScreen(new Point(0, 0));
+        var left = (root.PointToScreen(new Point(0, 0)).X - origin.X) / dpi.DpiScaleX;
+        var right = left + root.ActualWidth;
+        var inside = left >= 0 && right <= main.ActualWidth;
+        return Inv($"links {left:0} · rechts {right:0} von {main.ActualWidth:0} DIP · ganz im Fenster: {(inside ? "ja" : "nein")}");
     }
 
     private static async Task SettleAsync(GalleryViewModel gallery)

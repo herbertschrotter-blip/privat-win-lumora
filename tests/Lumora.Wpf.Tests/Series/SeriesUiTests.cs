@@ -184,6 +184,19 @@ public sealed class SeriesUiTests
         vm.Filter.Should().BeNull();
     }
 
+    [Fact]
+    public void Flyout_bleibt_rechtsbuendig_am_Chip_aber_immer_im_Fenster()
+    {
+        // Nachtrag 0.5.54: Chip rechts in der Zeile (1440 px): rechtsbündig wie bisher
+        SeriesFilterDropDown.HorizontalOffsetFor(130, 500, 1240, 1440).Should().Be(-370);
+        // schmales Fenster, Zeile umgebrochen: der Chip steht links — das Flyout rückt nach rechts statt über den Fensterrand
+        var offset = SeriesFilterDropDown.HorizontalOffsetFor(130, 500, 300, 1100);
+        (300 + offset).Should().Be(SeriesFilterDropDown.WindowMargin);
+        // Chip ganz rechts, Flyout breiter als der Platz bis zum Rand: bleibt innen
+        (1000 + SeriesFilterDropDown.HorizontalOffsetFor(150, 500, 1000, 1100) + 500).Should().BeLessThanOrEqualTo(1100 - SeriesFilterDropDown.WindowMargin);
+        SeriesFilterDropDown.HorizontalOffsetFor(130, 500, null, 0).Should().Be(-370, "ohne Fenster nur rechtsbündig");
+    }
+
     // ---- Serien-Leiste ----------------------------------------------------------------------------------------------
 
     [Fact]

@@ -138,6 +138,8 @@ public partial class GalleryView
             DismissSeries = series is not null ? () => _ = _viewModel.DismissSeriesFromMenuAsync(series) : null,
             RestoreSeries = series is not null ? () => _ = _viewModel.RestoreSeriesFromMenuAsync(series) : null,
             FillAddToSeries = _viewModel.HasSeries && target.MediaType == Domain.Enums.MediaType.Image ? menu => _viewModel.FillAddToSeriesAsync(menu, target, ids) : null,
+            // gesperrt nur bei einem einzelnen Foto; bei einer Auswahl nimmt der Dienst die passenden und meldet die Zahl (0.5.54)
+            AddToSeriesBlockedReason = _viewModel.HasSeries && !multi && target.MediaType == Domain.Enums.MediaType.Image ? Lumora.SeriesUi.SeriesTexts.AddToBlockedReason(target) : null,
             ApplySearch = result => _viewModel.ApplyRelatedSearchAsync(result.Label, result.FileIds),
             MoveTo = () => _viewModel.MoveSelectionCommand.Execute(null),
             Recycle = () => _viewModel.RecycleSelectionCommand.Execute(null),

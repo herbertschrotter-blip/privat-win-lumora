@@ -156,7 +156,10 @@ public interface ISeriesService
     /// <summary>„Serie anpassen“: Fotos herausnehmen (Origin 2); liefert die Zahl der geänderten.</summary>
     Task<int> ExcludeItemsAsync(int seriesId, IReadOnlyCollection<int> fileIds, CancellationToken ct = default);
 
-    /// <summary>„Zur Serie hinzufügen ▸“ (Origin 1) — nur Bilder aus dem Ordner der Serie (eine Serie bleibt in einem Ordner).</summary>
+    /// <summary>
+    /// „Zur Serie hinzufügen ▸“ (Origin 1) — nur vorhandene Bilder aus dem Ordner der Serie (eine Serie bleibt in einem Ordner), keine
+    /// Ergebnisse und keine Fassungen; in derselben Transaktion aus jeder anderen Serie herausgenommen (ein Foto, eine Serie — 0.5.54).
+    /// </summary>
     Task<int> AddItemsAsync(int seriesId, IReadOnlyCollection<int> fileIds, CancellationToken ct = default);
 
     /// <summary>
@@ -538,34 +541,73 @@ public sealed class SeriesService(
     public async Task<int> AddItemsAsync(int seriesId, IReadOnlyCollection<int> fileIds, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(fileIds);
-        var (count, library) = await WriteAsync((c, tx) =>
+        var (count, library, touched) = await WriteAsync((c, tx) =>
         {
             var n = 0;
+            var others = new SortedSet<int>();
             foreach (var id in fileIds.Distinct())
             {
-                // nur Bilder aus dem Ordner der Serie; ein herausgenommenes kommt als „hinzugefügt“ zurück
-                n += SeriesCatalog.Execute(c, tx, """
+                // nur vorhandene Bilder aus dem Ordner der Serie, keine Ergebnisse und keine Fassungen (Nachtrag 0.5.54); ein
+                // herausgenommenes kommt als „hinzugefügt“ zurück
+                var added = SeriesCatalog.Execute(c, tx, """
                     INSERT INTO PhotoSeriesItems (SeriesId, FileId, Position, Role, Origin)
                     SELECT s.Id, f.Id, COALESCE((SELECT MAX(x.Position) + 1 FROM PhotoSeriesItems x WHERE x.SeriesId = s.Id), 0), NULL, 1
                     FROM PhotoSeries s JOIN Files f ON f.FolderId = s.FolderId AND f.LibraryId = s.LibraryId
-                    WHERE s.Id = $s AND f.Id = $f AND f.MediaType = 0
+                    WHERE s.Id = $s AND f.Id = $f AND f.MediaType = 0 AND f.Missing = 0
+                      AND NOT EXISTS (SELECT 1 FROM MergedPhotos m WHERE m.FileId = f.Id)
+                      AND NOT EXISTS (SELECT 1 FROM PhotoVariants v WHERE v.FileId = f.Id)
                     ON CONFLICT(SeriesId, FileId) DO UPDATE SET Origin = 1 WHERE Origin = 2;
                     """, ("$s", seriesId), ("$f", id));
+                if (added == 0)
+                {
+                    continue;
+                }
+
+                n += added;
+
+                // ein Foto gehört höchstens einer Serie: aus jeder anderen herausnehmen (bleibt dort gemerkt, Nachtrag 0.5.54)
+                foreach (var other in SeriesWith(c, tx, id, seriesId))
+                {
+                    SeriesCatalog.Execute(c, tx, "UPDATE PhotoSeriesItems SET Origin = 2 WHERE SeriesId = $o AND FileId = $f AND Origin <> 2;", ("$o", other), ("$f", id));
+                    others.Add(other);
+                }
             }
 
             if (n > 0)
             {
                 RefreshCounts(c, tx, seriesId);
+                foreach (var other in others)
+                {
+                    RefreshCounts(c, tx, other);
+                }
             }
 
-            return (n, n > 0 ? LibraryOf(c, tx, seriesId) : null);
+            return (n, n > 0 ? LibraryOf(c, tx, seriesId) : null, others);
         }, ct).ConfigureAwait(false);
         if (library is { } lib)
         {
-            _messenger.Send(new SeriesChangedMessage(lib, SeriesChangeKind.Items, [seriesId]));
+            _messenger.Send(new SeriesChangedMessage(lib, SeriesChangeKind.Items, [seriesId, .. touched]));
         }
 
         return count;
+    }
+
+    /// <summary>Andere Serien, in denen die Datei (nicht herausgenommen) steht.</summary>
+    private static List<int> SeriesWith(SqliteConnection c, SqliteTransaction tx, int fileId, int exceptSeriesId)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT SeriesId FROM PhotoSeriesItems WHERE FileId = $f AND SeriesId <> $s AND Origin <> 2;";
+        cmd.Parameters.AddWithValue("$f", fileId);
+        cmd.Parameters.AddWithValue("$s", exceptSeriesId);
+        var list = new List<int>();
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            list.Add(r.GetInt32(0));
+        }
+
+        return list;
     }
 
     public async Task<MergeRequest?> CreateMergeRequestAsync(int seriesId, bool background = false, CancellationToken ct = default)
@@ -619,11 +661,14 @@ public sealed class SeriesService(
         return cmd.ExecuteScalar() is long id ? (int)id : null;
     }
 
+    /// <summary>Zahl, Titelbild und Zeitspanne nach „herausnehmen“ bzw. „hinzufügen“ (Zeitspanne seit Nachtrag 0.5.54).</summary>
     private static void RefreshCounts(SqliteConnection c, SqliteTransaction tx, int seriesId)
         => SeriesCatalog.Execute(c, tx, $"""
             UPDATE PhotoSeries SET
                 ItemCount = (SELECT COUNT(*) FROM PhotoSeriesItems i WHERE i.SeriesId = PhotoSeries.Id AND i.Origin <> 2),
                 CoverFileId = {SeriesCatalog.CoverSubquery},
+                FirstCapturedAt = (SELECT MIN(f.CapturedAt) FROM PhotoSeriesItems i JOIN Files f ON f.Id = i.FileId WHERE i.SeriesId = PhotoSeries.Id AND i.Origin <> 2),
+                LastCapturedAt = (SELECT MAX(f.CapturedAt) FROM PhotoSeriesItems i JOIN Files f ON f.Id = i.FileId WHERE i.SeriesId = PhotoSeries.Id AND i.Origin <> 2),
                 ChangedAtUtc = $now
             WHERE Id = $id;
             """, ("$id", seriesId), ("$now", SeriesCatalog.ToUnix(DateTime.UtcNow)));

@@ -1,4 +1,5 @@
 using System.IO;
+using Microsoft.EntityFrameworkCore;
 using Lumora.Domain.Entities;
 using Lumora.Domain.Enums;
 using Lumora.Gallery.Data;
@@ -129,6 +130,52 @@ public sealed class GallerySeriesQueryTests : IAsyncLifetime
         (await IdsAsync(Query(collapse: true, folderId: _folder.Id, subfolders: false))).Should().HaveCount(5, "das Ergebnis liegt in einem anderen Ordner — nichts einklappen");
         (await IdsAsync(Query(collapse: true, folderId: _other.Id, subfolders: false))).Should().HaveCount(1);
         (await IdsAsync(Query(new GallerySeriesFilter(null, SeriesStateFilter.Merged, false), collapse: true))).Should().Equal(_files.Take(3), "der Filter „Serien“ zeigt die Quellen immer");
+    }
+
+    [Fact]
+    public async Task Quellen_einklappen_versteckt_keine_Treffer_von_Suche_und_Filtern_die_das_Ergebnis_nicht_teilt()
+    {
+        // Nachtrag 0.5.54: den Dateinamen eines Einzelbilds suchen ergab mit „Quellen einklappen“ (Standard an) 0 Treffer
+        await AddResultAsync(_other);
+        var search = new GalleryQuery(_db.LibraryId, GalleryFilterState.None, "p_1") { CollapseMergedSources = true };
+        (await IdsAsync(search)).Should().Contain(_files[1], "der Suchbegriff trifft die Quelle, nicht das Ergebnis");
+        (await _source.GetTotalCountAsync(search, CancellationToken.None)).Should().BeGreaterThan(0);
+
+        // „Nur Favoriten“: die Quelle ist Favorit, das Ergebnis nicht — nicht einklappen; ist das Ergebnis auch Favorit, schon
+        await using (var ctx = _db.Factory.Create())
+        {
+            var source = await ctx.Files.FindAsync(_files[1]);
+            source!.IsFavorite = true;
+            await ctx.SaveChangesAsync();
+        }
+
+        var favorites = new GalleryQuery(_db.LibraryId, new GalleryFilterState(FavoritesOnly: true), null) { CollapseMergedSources = true };
+        (await IdsAsync(favorites)).Should().Equal(_files[1]);
+        await using (var ctx = _db.Factory.Create())
+        {
+            var result = await ctx.Files.SingleAsync(f => f.Name == "p_0_panorama.jpg");
+            result.IsFavorite = true;
+            await ctx.SaveChangesAsync();
+        }
+
+        (await IdsAsync(favorites)).Should().NotContain(_files[1], "jetzt steht das Ergebnis an ihrer Stelle").And.HaveCount(1);
+    }
+
+    [Fact]
+    public void Quellen_einklappen_nie_neben_Tag_Personen_Kategorie_Motiv_und_Ortsfilter()
+    {
+        var plain = Query(collapse: true);
+        GalleryPageSource.CollapsesSources(plain).Should().BeTrue();
+        GalleryPageSource.CollapsesSources(plain with { SearchTerm = "p_1" }).Should().BeFalse();
+        GalleryPageSource.CollapsesSources(plain with { TagIds = [1] }).Should().BeFalse();
+        GalleryPageSource.CollapsesSources(plain with { TagMode = GalleryTagMode.None }).Should().BeFalse();
+        GalleryPageSource.CollapsesSources(plain with { PersonFilter = new GalleryPersonFilter([1], GalleryPersonMode.Any) }).Should().BeFalse();
+        GalleryPageSource.CollapsesSources(plain with { CategoryFilters = [new GalleryCategoryFilter(1, [2], false)] }).Should().BeFalse();
+        GalleryPageSource.CollapsesSources(plain with { MotifFilter = new GalleryMotifFilter([3]) }).Should().BeFalse();
+        GalleryPageSource.CollapsesSources(plain with { ContentSearchIds = [] }).Should().BeFalse();
+        GalleryPageSource.CollapsesSources(plain with { Filter = new GalleryFilterState { Place = new GalleryPlaceFilter([4], false) } }).Should().BeFalse();
+        GalleryPageSource.CollapsesSources(plain with { Filter = new GalleryFilterState(Location: GalleryLocation.Inbox) }).Should().BeFalse("im Zweifel nicht");
+        GalleryPageSource.CollapsesSources(plain with { Filter = new GalleryFilterState(GalleryMediaKind.Images, MinRating: 3) }).Should().BeTrue("das Ergebnis kann sie ebenso erfüllen");
     }
 
     [Fact]

@@ -119,9 +119,9 @@ public sealed class SeriesBatchMerge(
         foreach (var id in seriesIds.Distinct())
         {
             var s = await series.GetAsync(id, ct).ConfigureAwait(false);
-            if (s is null)
+            if (s is null || s.IsMerged || s.State == SeriesState.Dismissed)
             {
-                continue;
+                continue; // nur offene Serien planen — gewählte Titelkacheln können zusammengefügte bzw. verworfene sein (Nachtrag 0.5.54)
             }
 
             count++;

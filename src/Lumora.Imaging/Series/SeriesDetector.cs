@@ -2,9 +2,9 @@ namespace Lumora.Imaging.Series;
 
 /// <summary>
 /// Stufe A der Serien-Erkennung (ADR-0078 Punkt 4): aus den Katalogzeilen EINES Ordners die Kandidaten — rein, ohne Dateizugriff,
-/// deshalb auch für OneDrive-Platzhalter. Je Kamera (EXIF, nie XMP) nach Aufnahmezeit: DJI-Panorama-Ordner sind immer Kandidat,
-/// dann Intervalle (≥ 20 Fotos in gleichmäßigem Abstand), dann enge Läufe (Lücke ≤ max(3 s; 2,5 × Median) und ≤ Panorama-Abstand,
-/// höchstens 10 min, mindestens <see cref="SeriesSettings.MinPhotos"/>). RAW-Geschwister eines JPEG zählen nicht doppelt; breite
+/// deshalb auch für OneDrive-Platzhalter. DJI-Panorama-Ordner sind immer Kandidat und werden vor der Kamera-Gruppierung geprüft
+/// (Drohnen-Fotos und Fotos ohne Kamera ein Lauf, Nachtrag 0.5.54); danach je Kamera (EXIF, nie XMP) nach Aufnahmezeit Intervalle
+/// (≥ 20 Fotos in gleichmäßigem Abstand), dann enge Läufe (Lücke ≤ max(3 s; 2,5 × Median) und ≤ Panorama-Abstand, höchstens 10 min, mindestens <see cref="SeriesSettings.MinPhotos"/>). RAW-Geschwister eines JPEG zählen nicht doppelt; breite
 /// Dateien (Seitenverhältnis ≥ 2 : 1 bzw. ≥ 1,5 × die Pixel der übrigen) sind keine Quelle, sondern womöglich ein schon
 /// vorhandenes Ergebnis (<see cref="SeriesStageA.Wide"/>).
 /// </summary>
@@ -17,20 +17,31 @@ public static class SeriesDetector
         var runs = new List<SeriesRun>();
         var wide = new List<SeriesPhoto>();
         var deduped = WithoutRawSiblings(photos);
+
+        // DJI-Ordner VOR der Kamera-Gruppierung (Nachtrag 0.5.54): Fotos ohne Kamera (OneDrive-Platzhalter, noch nicht gelesen) gehören
+        // mit der Drohnen-Gruppe zu EINEM Lauf — sonst zerfällt ein teils nur online liegender Ordner in zwei Panoramen
+        // (alle Drohnen-Kameras eines Ordners zusammen: die Drohne legt je Panorama einen eigenen Ordner an)
+        if (DjiPanoramaFolderRule.IsDjiFolderName(folderName) && DjiPanoramaFolderRule.SelectRun(deduped) is { } dji)
+        {
+            var (djiSources, djiWide) = SplitWide(dji);
+            var ordered = Order(djiSources);
+            if (ordered.Count >= 2)
+            {
+                runs.Add(new SeriesRun(SeriesRunKind.DjiFolder, ordered));
+                wide.AddRange(djiWide);
+                var taken = dji.Select(p => p.FileId).ToHashSet();
+                deduped = deduped.Where(p => !taken.Contains(p.FileId)).ToList();
+            }
+
+            // sonst (weniger als zwei Quellen) bleiben die Fotos in der normalen Erkennung
+        }
+
         var groups = deduped.GroupBy(p => p.Camera?.Trim(), StringComparer.OrdinalIgnoreCase).ToList();
-        var knownCameras = groups.Where(g => g.Key is not null).Select(g => g.Key!).ToList();
         foreach (var group in groups)
         {
             var (sources, outliers) = SplitWide(group.ToList());
             wide.AddRange(outliers);
             var ordered = Order(sources);
-            var otherKnown = knownCameras.Any(c => !string.Equals(c, group.Key, StringComparison.OrdinalIgnoreCase) && !DjiPanoramaFolderRule.IsDroneCamera(c));
-            if (ordered.Count >= 2 && DjiPanoramaFolderRule.Matches(folderName, group.Key, ordered, otherKnown))
-            {
-                runs.Add(new SeriesRun(SeriesRunKind.DjiFolder, ordered));
-                continue;
-            }
-
             if (group.Key is null)
             {
                 // ohne Kamera im EXIF (Bildschirmfotos, Messenger, Exporte, Scans): „gleiche Kamera“ ist nicht prüfbar — keine Zeitläufe

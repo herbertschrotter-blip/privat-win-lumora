@@ -576,7 +576,10 @@ Serienbilder, Fokusreihen, Intervalle) — Fotos nur in OneDrive zählen mit ihr
   weicht einer Vorschau mit Vorrang aus) oder „mit Vorrang“; ein Vorgang in der Aktivitäts-Anzeige mit Pause, Abbrechen,
   „Ergebnisse zeigen“ und „Rückgängig“ für alle.
 - **Quellen einklappen:** liegt ein Ergebnis im gezeigten Bereich, verschwinden seine Quellen aus der Galerie (über die
-  Ergebnis-Marke und „Suchen ▸ Quellen“ erreichbar; der Filter „Serien“ zeigt sie immer).
+  Ergebnis-Marke und „Suchen ▸ Quellen“ erreichbar; der Filter „Serien“ zeigt sie immer). Neben einer Suche oder einem Tag-,
+  Personen-, Kategorie-, Motiv- oder Ortsfilter bleiben die Quellen sichtbar — das Ergebnis muss den Filter nicht erfüllen.
+- **Zur Serie hinzufügen ▸** nimmt nur vorhandene Einzelbilder (keine Ergebnisse, keine Fassungen) und nimmt das Foto dabei aus
+  einer anderen Serie heraus — ein Foto gehört höchstens einer Serie; „Serien neu erkennen“ behält diese Handarbeit.
 - **Einstellungen › Zusammenfügen › Serien erkennen:** an/aus, Arten, Zeitlücken, mindestens n Fotos, Verworfene zeigen,
   Quellen einklappen, Stapel nebenbei ab n Serien, Stand und „Serien neu erkennen“ (angepasste und verworfene Serien bleiben).
 

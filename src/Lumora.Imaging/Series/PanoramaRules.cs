@@ -9,7 +9,8 @@ namespace Lumora.Imaging.Series;
 /// DJI-Panorama-Ordner (ADR-0078 Punkt 4, Stufe A): Ordnername <c>^\d{3}_\d{4}$</c> (die Drohne legt jedes Panorama in einen
 /// eigenen Ordner wie „100_0001“) und eine Drohnen-Kamera. Die Kamera kommt aus dem EXIF des Katalogs: „DJI …“ bzw. die
 /// Hasselblad-Kameras der DJI-Drohnen („Hasselblad L1D-20c“, L2D …); ist sie unbekannt (Platzhalter, noch nicht gelesen), zählt der
-/// Name allein. Ein gelesener DJI-Gimbal (XMP) belegt die Drohne ebenfalls.
+/// Name allein. Ein gelesener DJI-Gimbal (XMP) belegt die Drohne ebenfalls. Seit 0.5.54 vor der Kamera-Gruppierung: Fotos ohne
+/// Kamera gehören zum Lauf der Drohne (<see cref="SelectRun"/>).
 /// </summary>
 public static partial class DjiPanoramaFolderRule
 {
@@ -26,22 +27,28 @@ public static partial class DjiPanoramaFolderRule
     public static bool IsDroneCamera(string? camera) => camera is not null && DroneCameraPattern().IsMatch(camera.Trim());
 
     /// <summary>
-    /// Ist diese Kamera-Gruppe eines Ordners ein DJI-Panorama? Name passt und Kamera ist eine Drohne — oder unbekannt, solange
-    /// keine andere Kamera bekannt ist (Platzhalter tragen noch keine Kamera) — oder ein Foto trägt den DJI-Gimbal.
+    /// Fotos des DJI-Laufs eines Ordners mit DJI-Namen (Nachtrag 0.5.54, vor der Kamera-Gruppierung; ersetzt die Prüfung je
+    /// Kamera-Gruppe): alle Fotos einer Drohnen-Kamera (bzw. einer Kamera mit DJI-Gimbal) samt allen Fotos ohne Kamera — ein Ordner,
+    /// der teils nur in OneDrive liegt, bleibt so EIN Panorama. Ohne Drohnen-Foto zählt der Name allein für die Fotos ohne Kamera,
+    /// solange keine andere Kamera bekannt ist. Fotos anderer Kameras bleiben draußen (sie laufen über die normale Erkennung).
+    /// Null = kein DJI-Lauf.
     /// </summary>
-    public static bool Matches(string? folderName, string? camera, IEnumerable<SeriesPhoto> photos, bool folderHasOtherKnownCamera)
+    public static List<SeriesPhoto>? SelectRun(IReadOnlyList<SeriesPhoto> photos)
     {
-        if (!IsDjiFolderName(folderName))
+        ArgumentNullException.ThrowIfNull(photos);
+        var droneCameras = photos.Where(p => !string.IsNullOrWhiteSpace(p.Camera))
+            .GroupBy(p => p.Camera!.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Where(g => IsDroneCamera(g.Key) || g.Any(p => p.Details is { HasGimbal: true }))
+            .Select(g => g.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var unknown = photos.Where(p => string.IsNullOrWhiteSpace(p.Camera)).ToList();
+        if (droneCameras.Count > 0)
         {
-            return false;
+            return [.. photos.Where(p => !string.IsNullOrWhiteSpace(p.Camera) && droneCameras.Contains(p.Camera!.Trim())), .. unknown];
         }
 
-        if (IsDroneCamera(camera) || photos.Any(p => p.Details is { HasGimbal: true }))
-        {
-            return true;
-        }
-
-        return camera is null && !folderHasOtherKnownCamera;
+        var otherKnown = photos.Any(p => !string.IsNullOrWhiteSpace(p.Camera));
+        return unknown.Count > 0 && !otherKnown ? unknown : null;
     }
 }
 

@@ -1453,3 +1453,75 @@ offen war oder abweicht:
 19. **Offen:** falsch zugeordnete eigene Ergebnis-Datei lösen (Nr. 11); Arten und Zustand im intelligenten Album speichern; Serien
     im Rechtsklick der Lightbox; Titelkachel nach dem Zusammenfügen als Ergebnis; Probe-Vorschau (Stufe 3); Abnahme Stufe 2 bei
     Herbert.
+
+## Nachtrag 0.5.54 — Befunde der Prüfung von Stufe 2 (Claude; Entscheidungen beim Beheben)
+
+Eine unabhängige Prüfung von Stufe 2 fand neun Befunde (Liste und Tests im CHANGELOG 0.5.54). Entscheidungen, wo der Text oben offen
+war oder sich ändert:
+
+1. **Ein Ordner scheitert allein.** Jede unerwartete Ausnahme eines Ordners wird gefangen und protokolliert (Warnung nur mit Typ und
+   Ordner-Id, die Meldung mit möglichen Pfaden nur auf Debug); der Ordner bekommt keinen neuen Stand und ist für den **nächsten**
+   Durchgang vorgemerkt, der laufende geht mit den übrigen weiter — keine Schleife im selben Durchgang. Nach drei Fehlschlägen in
+   einer Sitzung ruht der Ordner bis zum nächsten Start (`MaxFolderFailures`; sonst rechnete jeder Auslöser ihn erneut). Ganz abgebrochen bzw.
+   wiederholt wird ein Durchgang weiterhin nur bei Abbruch, gesperrtem oder umziehendem Katalog. Die Suche nach vorhandenen
+   Ergebnissen nimmt als Quellen nur Fotos, die die Erkennung im Ordner kennt (ohne „fehlt“, Ergebnisse, Fassungen).
+2. **„Zur Serie hinzufügen“** nimmt nur vorhandene Einzelbilder (`Missing = 0`, kein `MergedPhotos`, kein `PhotoVariants`); der
+   Eintrag ist für eine solche einzelne Kachel ausgegraut mit Grund (`PhotoMenuHost.AddToSeriesBlockedReason`), bei einer Auswahl nimmt
+   der Dienst die passenden und meldet die Zahl. Ein hinzugefügtes Foto wird in
+   derselben Transaktion in jeder anderen Serie **herausgenommen** (Origin 2, nicht gelöscht: so bleibt es dort auch bei einer neuen
+   Erkennung draußen, und „Serie anpassen“ zeigt es dort gedimmt); Zahl, Titelbild und Zeitspanne beider Serien werden nachgezogen.
+3. **Abgleich: „hinzugefügt“ vor „erkannt“** (ändert Punkt 4 „ein Foto in höchstens einer Serie — die größere erkannte gewinnt“):
+   Fotos mit Origin 1 sind beansprucht, bevor erkannte Serien Fotos zugeteilt bekommen; bei Altbeständen mit demselben Foto in zwei
+   Serien gewinnt die ältere Serie (kleinere Id).
+4. **DJI-Ordner vor der Kamera-Gruppierung** (ändert Stufe A, Punkt 4): Ein Ordner mit DJI-Namen bildet **einen** Lauf aus den Fotos
+   der Drohnen-Kamera(s) (bzw. einer Kamera mit DJI-Gimbal) und allen Fotos ohne Kamera; Fotos anderer Kameras laufen über die
+   normale Erkennung. Ohne Drohnen-Foto zählt der Name allein für die Fotos ohne Kamera, solange keine andere Kamera bekannt ist
+   (wie bisher). `DjiPanoramaFolderRule.Matches` (je Kamera-Gruppe) ist durch `SelectRun` ersetzt.
+5. **Aufnahmeart aus dem Gimbal nur mit ≥ 80 % des Laufs** (vorher: der lokalen Fotos). Gimbal nur für einen Teil → „Automatisch“
+   (0,6; mit Fotos nur online 0,5): weder die Winkel des Teils noch die Bildzahl sind dann verlässlich. Ganz ohne Gimbal (alles nur
+   online bzw. ohne XMP) bleibt die Regel nach Bildzahl (26/21/9/3). Der Grund „n nur in OneDrive“ steht, sobald ein Foto des Laufs
+   nur online liegt (folgt jetzt daraus, dass es ein Lauf ist).
+6. **„Quellen einklappen“ nur, wo das Ergebnis an die Stelle der Quelle treten kann** (ändert Nachtrag 0.5.53 Nr. 8):
+   `GalleryPageSource.CollapsesSources` — nie neben Suchbegriff (auch „Motiv: …“), Tags, Personen, Kategorien, Motiven bzw.
+   Bildinhalt, Ort und Kartenausschnitt, Doppelte, Lieblinge, Tour, Album und Ablage („im Zweifel nicht“); Dateiart und Ordner
+   bleiben; „Nur Favoriten“ und Mindest-Bewertung prüft die Bedingung am Ergebnis selbst (`rz.IsFavorite`, `rz.Rating`). Begründung:
+   eine Quelle verschwindet nur, wenn ihr Ergebnis im selben Treffer-Satz erscheinen kann — die genaue Regel (das Ergebnis erfüllt
+   den ganzen Filter) hieße, die ganze Bedingung ein zweites Mal für das Ergebnis zu rechnen.
+7. **Keine Ergebnis-Suche für „Keine Serie“:** eine verworfene Serie bekommt kein vorhandenes Ergebnis verknüpft (das breite Bild
+   bleibt ein gewöhnliches Foto).
+8. **Lokal Nachzuholendes im Ordner-Stand** (ergänzt Punkt 14): neben „|o{n}“ (Kandidaten nur online) trägt
+   `SeriesFolderScans.Signature` „|r{n}“, wenn eine lokale Datei nicht lesbar war (gesperrt) oder die Bildprüfung eines Laufs ausfiel,
+   obwohl ein Nachbarpaar lokal liegt (Hilfsprozess aus, Vorschaubilder fehlen bzw. unlesbar) — nicht, wenn kein Nachbarpaar lokal
+   liegt (das holt „|o“ nach) und nicht ganz ohne Bildprüfung. Beides prüft der erste Durchgang
+   jeder Sitzung neu — kein Wiederholen in derselben Sitzung (kein Dauerlauf bei einem fehlenden Hilfsprozess). Kein neues Schema:
+   ein Anhang der Signatur wie „|o“. `FileMetadataProbe` merkt sich einen Lesefehler nicht mehr (klein und sicher: nur der
+   Fehlerfall wird nicht zwischengespeichert; ein gelungenes Lesen bleibt gemerkt), und ein unerwarteter Fehler beim Lesen der
+   Aufnahmeangaben (kaputtes XMP) kostet nicht mehr Datum und Ort desselben Lesedurchgangs.
+9. **Abgleich in der Schreib-Transaktion** (gewählte Variante von zweien): gespeicherte Serien und Ordnerinhalt liest die Erkennung
+   nach `BEGIN IMMEDIATE` auf der Schreibverbindung, der Abgleich ist rein und läuft dort mit. Gewählt statt „`ChangedAtUtc` bzw.
+   Signatur neu prüfen und den Ordner bei Abweichung verwerfen“, weil es günstiger **und** lückenlos ist: zwei kleine Abfragen über
+   Indizes und ein Rechnen im Speicher (Millisekunden unter der Sperre), keine verworfene Arbeit, und jede Änderung — auch eine per
+   Rückgängig zurückgeschriebene Zeile 8/9 — ist entweder schon gelesen oder wartet auf die Erkennung. Eine Prüfung über
+   `ChangedAtUtc` hätte „herausnehmen“ ohne Zeitstempel-Änderung (Rückgängig) übersehen können.
+10. **Kleineres:** `RefreshCounts` zieht `FirstCapturedAt`/`LastCapturedAt` aus den nicht herausgenommenen Fotos nach.
+    Ein Ergebnis „extern“ (`MergedPhotoInfo.ExternalTools`, Rezept „{}“) wertet kein Rezept aus; die Lightbox zeigt Verfahren,
+    Aufnahmeart, Quelle („anderes Programm · von der Serien-Erkennung zugeordnet“), Quellen und „Erstellt: mit einem anderen
+    Programm · zugeordnet …“. `MergeRecipe.FromJson` liefert für ein Rezept ohne Optionen, Quellen oder Ausrichtung null.
+    `SeriesBatchMerge.PlanAsync` plant nur offene Serien (nicht zusammengefügt, nicht verworfen).
+11. **Flyout „Serien“:** Ursache des abgeschnittenen, von den Knöpfen der Ansichtsleiste überdeckten Flyouts in den Bildschirmfotos
+    von 0.5.53 war die Aufnahme, nicht die Oberfläche: `WindowCapture.TrySaveWithPopups` zeichnete das Kind des Popups mit einem
+    `VisualBrush` ohne festen Ausschnitt — dessen Inhalt reicht mit dem Schatten-Effekt (`DropShadowEffect`) über das Element
+    hinaus, das Bild rückte um die Schattenbreite nach rechts und wurde am rechten Rand des Rechtecks beschnitten; rechts daneben
+    blieb das Fenster sichtbar. Jetzt wird die Wurzel des Popup-Fensters mit festem Ausschnitt gezeichnet — wie auf dem Bildschirm.
+    Platzierung, Breite und Z-Reihenfolge waren richtig (das Popup ist ein eigenes Fenster über allem). Zusätzlich hält
+    `SeriesFilterDropDown.HorizontalOffsetFor` das Flyout ganz im Fenster, wenn die Zeile „Inhalt“ bei schmalem Fenster umbricht
+    (rechtsbündig am Chip bleibt der Normalfall; der linke Rand hat Vorrang). Belegt im UI-Rundgang an einer frischen Katalog-Kopie
+    (hell und dunkel; 1440 px: Flyout 875–1375 DIP, 1100 px: Zeile „Inhalt“ umgebrochen, 436–936 DIP — jeweils ganz im Fenster, alle
+    Zahlen, „Erkennung aktuell“ und „Fertig“ vollständig). Die Messzeile „sichtbar für den Stapel“ hat jetzt eine Gegenprobe über
+    `ListAsync`: 35 = 35 (der Rundgang von 0.5.53 nannte 0). Bilder und Messdatei außerhalb des Repos
+    (`werkzeuge\runs\stufe2-fix-bilder`).
+12. **Beobachtung durch die genauere Aufnahme (offen, nicht Teil dieser Befunde):** Das Untermenü „Bearbeiten ▸“ im Rauchtest-Bild
+    zeigt jetzt oben keinen Rand — das Popup-Fenster selbst schneidet den oberen Rand seines Inhalts ab (gemessen: Fenster, Wurzel und
+    Inhalt ohne Versatz, Abschneidung über den Ausschnitt der Popup-Wurzel, auch eine Sekunde später unverändert). Die alte Aufnahme
+    zeichnete den unbeschnittenen Inhalt und verdeckte das. Vermutlich die Untermenü-Vorlage von WPF-UI, wenn WPF das Untermenü zum
+    Bildschirmrand hin nach oben schiebt; am echten Bildschirm zu prüfen.

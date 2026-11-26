@@ -601,6 +601,29 @@ public sealed class MergeUiTests : IDisposable
     });
 
     [Fact]
+    public Task Menue_Zur_Serie_hinzufuegen_ist_bei_Ergebnis_Fassung_und_fehlender_Datei_gesperrt() => OnUiAsync(() =>
+    {
+        // Nachtrag 0.5.54: nur vorhandene Einzelbilder gehören in eine Serie
+        var item = new GalleryItem(new GalleryFileDto(5, 1, "a_panorama.jpg", ".jpg", 100, 0, 0, false, null, false, @"C:\Fotos"));
+        Lumora.SeriesUi.SeriesTexts.AddToBlockedReason(item).Should().BeNull();
+        item.MergeMark = new MergedPhotoMark(5, MergeMethod.Panorama, PanoramaProjection.Cylindrical, 3, 3);
+        var reason = Lumora.SeriesUi.SeriesTexts.AddToBlockedReason(item);
+        reason.Should().Contain("Ergebnis");
+
+        var host = PhotoMenuTestKit.GalleryHost() with { FillAddToSeries = _ => Task.CompletedTask, AddToSeriesBlockedReason = reason };
+        var menu = new ContextMenu();
+        PhotoContextMenuBuilder.Build(menu.Items, new PhotoMenuContext(PhotoMenuSource.Gallery, PhotoMenuTestKit.Jpeg(5), [5]), host, PhotoMenuTestKit.Actions());
+        var entry = PhotoMenuTestKit.Item(PhotoMenuTestKit.Item(menu.Items, "Bearbeiten").Items, Lumora.SeriesUi.SeriesTexts.MenuAddTo);
+        entry.IsEnabled.Should().BeFalse();
+        entry.ToolTip.Should().Be(reason);
+        entry.Items.Count.Should().Be(0, "kein Untermenü");
+
+        PhotoContextMenuBuilder.Build(menu.Items, new PhotoMenuContext(PhotoMenuSource.Gallery, PhotoMenuTestKit.Jpeg(5), [5]), host with { AddToSeriesBlockedReason = null }, PhotoMenuTestKit.Actions());
+        PhotoMenuTestKit.Item(PhotoMenuTestKit.Item(menu.Items, "Bearbeiten").Items, Lumora.SeriesUi.SeriesTexts.MenuAddTo).IsEnabled.Should().BeTrue();
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task Suchen_zeigt_bei_einem_Ergebnis_Quellen_und_bei_einer_Quelle_das_Ergebnis() => OnUiAsync(async () =>
     {
         var store = new FakeStore { Marks = { [7] = new MergedPhotoMark(7, MergeMethod.Panorama, PanoramaProjection.Cylindrical, 3, 3) }, Sources = { [7] = [1, 2, 3] }, Results = { [2] = [7] } };
@@ -662,6 +685,26 @@ public sealed class MergeUiTests : IDisposable
             vm.NextCommand.Execute(null);
             Pump(() => !vm.HasMergeInfo);
             vm.MergeInfoRows.Should().BeEmpty("kein Ergebnis");
+            return 0;
+        }, Timeout);
+    }
+
+    [Fact]
+    public void Lightbox_Zeile_und_Abschnitt_auch_bei_einem_schon_vorhandenen_externen_Ergebnis()
+    {
+        // Nachtrag 0.5.54: „extern“ (von der Serien-Erkennung zugeordnet) trägt das Rezept „{}“ — keine Ausnahme, alle Zeilen da
+        TestUiThread.Run(() =>
+        {
+            var store = new FakeStore();
+            store.Infos[5] = new MergedPhotoInfo(5, MergeMethod.Panorama, PanoramaProjection.Cylindrical, 21,
+                [new MergedSourceEntry(1, 0, false), new MergedSourceEntry(2, 1, false)], "extern", "{}", DateTime.UtcNow, 0, 9);
+            var actions = new MergeGalleryActions(new ServiceCollection().BuildServiceProvider(), store, null!, new FakeWindows());
+            using var vm = new LightboxViewModel(new LibVlcHost(NullLogger<LibVlcHost>.Instance), contextFactory: null!, NullLogger<LightboxViewModel>.Instance, merge: actions);
+            vm.Load([Entry(5)], 0);
+            Pump(() => vm.MergeInfoRows.Any(r => r.Label == "Erstellt"));
+            vm.MergeRowText.Should().Be("Zusammengefügt aus 21 Fotos · Panorama, Zylinder");
+            vm.MergeInfoRows.Select(r => r.Label).Should().Contain(["Verfahren", "Aufnahmeart", "Quelle", "Quellen", "Erstellt"])
+                .And.NotContain(["Zuschnitt", "Farbe kräftiger"], "kein Rezept");
             return 0;
         }, Timeout);
     }

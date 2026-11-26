@@ -76,8 +76,14 @@ public sealed record PhotoMenuHost
 
     public Action? RestoreSeries { get; init; }
 
-    /// <summary>„Zur Serie hinzufügen ▸“ (Serien im Ordner des Ziels, beim Aufklappen gefüllt); null = Eintrag entfällt.</summary>
+    /// <summary>„Zur Serie hinzufügen ▸“ (Serien im Ordner des Ziels, beim Aufklappen gefüllt); null = Eintrag entfällt bzw. gesperrt.</summary>
     public Func<MenuItem, Task>? FillAddToSeries { get; init; }
+
+    /// <summary>
+    /// Grund, warum „Zur Serie hinzufügen“ für das Ziel gesperrt ist (fehlende Datei, Ergebnis, Fassung — Nachtrag 0.5.54); der Eintrag
+    /// steht dann ausgegraut mit diesem Tooltip da. Null = frei bzw. (ohne <see cref="FillAddToSeries"/>) kein Eintrag.
+    /// </summary>
+    public string? AddToSeriesBlockedReason { get; init; }
 
     /// <summary>„Suchen ▸“: Ergebnis als Bedingung in der Galerie zeigen; null = kein „Suchen“.</summary>
     public Func<RelatedPhotos, Task>? ApplySearch { get; init; }
@@ -240,7 +246,11 @@ public static class PhotoContextMenuBuilder
             }
         }
 
-        if (host.FillAddToSeries is { } fillAddToSeries)
+        if (host.AddToSeriesBlockedReason is { } addBlocked)
+        {
+            Add(edit.Items, Lumora.SeriesUi.SeriesTexts.MenuAddTo, SymbolRegular.AddSquareMultiple24, null, toolTip: addBlocked, keepDisabled: true);
+        }
+        else if (host.FillAddToSeries is { } fillAddToSeries)
         {
             Lazy(edit.Items, Lumora.SeriesUi.SeriesTexts.MenuAddTo, SymbolRegular.AddSquareMultiple24, fillAddToSeries);
         }

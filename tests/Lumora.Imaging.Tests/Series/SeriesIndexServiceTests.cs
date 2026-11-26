@@ -317,6 +317,341 @@ public sealed class SeriesIndexServiceTests : IAsyncLifetime
         await off.RedetectAsync();
         (await off.RunPassAsync()).Should().Be(SeriesPassReport.Empty, "ausgeschaltet");
     }
+    // ------------------------------------------------------------------ Befunde der Prüfung (Nachtrag 0.5.54)
+
+    /// <summary>Hand-Ordner mit Fotos zu den Zeiten <paramref name="offsets"/> (Sekunden ab <paramref name="start"/>), eingelesen, Katalogwerte gesetzt.</summary>
+    private async Task<List<int>> AddHandFolderAsync(string folder, IReadOnlyList<double> offsets, DateTime start)
+    {
+        Write(folder, offsets.Count, i => CaptureTestFiles.Jpeg("TestPhone", "X1", start.AddSeconds(offsets[i])), ".jpg");
+        await _fx.CreateScanService().ScanAsync(_libraryId, ScanMode.Incremental, null, CancellationToken.None);
+        var folderId = await FolderIdAsync(folder);
+        await using var ctx = _fx.CreateContext();
+        var files = await ctx.Files.Where(f => f.FolderId == folderId).OrderBy(f => f.Name).ToListAsync();
+        for (var i = 0; i < files.Count; i++)
+        {
+            (files[i].CapturedAt, files[i].CameraModel, files[i].Width, files[i].Height, files[i].CapturedAtSource) =
+                (start.AddSeconds(offsets[i]), "TestPhone X1", 4000, 3000, CaptureDateSource.Exif);
+        }
+
+        await ctx.SaveChangesAsync();
+        return files.Select(f => f.Id).ToList();
+    }
+
+    private SeriesIndexService Index(IFileMetadataProbe probe, IThumbnailOverlapProbe? overlap = null) => new(
+        _fx.ContextFactory, new SeriesSettingsStore(_fx.ContextFactory), null, null, probe, overlap, thumbnails: null, _fx.Messenger);
+
+    [Fact]
+    public async Task Ein_wieder_aufgenommenes_Foto_das_spaeter_fehlt_stoppt_die_Erkennung_nicht()
+    {
+        using var index = Index();
+        await index.RunPassAsync();
+        var service = Service(index);
+        var kugel = await SeriesInAsync("Drohne/100_0001");
+        var photo = (await service.GetItemsAsync(kugel.Id))[3].FileId;
+        await service.ExcludeItemsAsync(kugel.Id, [photo]);
+        (await service.AddItemsAsync(kugel.Id, [photo])).Should().Be(1, "wieder aufgenommen = „hinzugefügt“ (Origin 1)");
+        await using (var ctx = _fx.CreateContext())
+        {
+            (await ctx.Files.FindAsync(photo))!.Missing = true;
+            await ctx.SaveChangesAsync();
+        }
+
+        await service.RedetectAsync(_libraryId);
+        var report = await index.RunPassAsync();
+
+        report.Folders.Should().Be(6, "die Ergebnis-Suche überspringt das fehlende Foto statt mit KeyNotFoundException alle weiteren Ordner aufzuhalten");
+        (await AllSeriesAsync()).Should().HaveCount(3);
+    }
+
+    [Fact]
+    public async Task Ein_unerwarteter_Fehler_in_einem_Ordner_haelt_die_uebrigen_nicht_auf_und_der_Ordner_kommt_spaeter_wieder()
+    {
+        var kugelFolder = Path.Combine(_fx.LibraryRoot, "Drohne", "100_0001") + Path.DirectorySeparatorChar;
+        var probe = new HookProbe { OnRead = path => path.StartsWith(kugelFolder, StringComparison.OrdinalIgnoreCase) ? throw new InvalidOperationException("Testfehler") : (object?)null };
+        using var index = Index(probe);
+
+        var first = await index.RunPassAsync();
+
+        first.Folders.Should().Be(6, "der Fehler bleibt im Ordner, die übrigen laufen weiter");
+        (await AllSeriesAsync()).Should().HaveCount(2, "100_0002 und 100_0003 erkannt, 100_0001 nicht");
+        await using (var ctx = _fx.CreateContext())
+        {
+            (await ctx.SeriesFolderScans.CountAsync()).Should().Be(5, "der gescheiterte Ordner bekommt keinen Stand");
+        }
+
+        (await index.RunPassAsync()).Folders.Should().Be(1, "der nächste Durchgang versucht ihn noch einmal — und nur ihn");
+        probe.OnRead = null;
+        (await index.RunPassAsync()).Folders.Should().Be(1);
+        (await SeriesInAsync("Drohne/100_0001")).SuggestedProjection.Should().Be(PanoramaProjection.Spherical360);
+        (await index.RunPassAsync()).Folders.Should().Be(0, "keine Endlosschleife");
+    }
+
+    [Fact]
+    public async Task Ein_Ordner_der_immer_wieder_scheitert_ruht_bis_zur_naechsten_Sitzung()
+    {
+        var kugelFolder = Path.Combine(_fx.LibraryRoot, "Drohne", "100_0001") + Path.DirectorySeparatorChar;
+        var probe = new HookProbe { OnRead = path => path.StartsWith(kugelFolder, StringComparison.OrdinalIgnoreCase) ? throw new InvalidOperationException("Testfehler") : (object?)null };
+        using (var index = Index(probe))
+        {
+            for (var pass = 1; pass <= SeriesIndexService.MaxFolderFailures; pass++)
+            {
+                await index.RunPassAsync();
+            }
+
+            (await index.RunPassAsync()).Folders.Should().Be(0, "nach drei Fehlschlägen kein Dauer-Neuversuch in dieser Sitzung");
+        }
+
+        probe.OnRead = null;
+        using var next = Index(probe); // neue Sitzung
+        (await next.RunPassAsync()).Folders.Should().Be(2, "der ruhende Ordner (ohne Stand) und der Ordner mit Platzhaltern");
+        (await SeriesInAsync("Drohne/100_0001")).SuggestedProjection.Should().Be(PanoramaProjection.Spherical360);
+    }
+
+    [Fact]
+    public async Task Hinzufuegen_nimmt_nur_vorhandene_Einzelbilder_und_nicht_Ergebnisse_oder_Fassungen()
+    {
+        using var index = Index();
+        await index.RunPassAsync();
+        var service = Service(index);
+        var zylinder = await SeriesInAsync("Drohne/100_0002");
+        var items = (await service.GetItemsAsync(zylinder.Id)).Select(i => i.FileId).ToList();
+        await service.ExcludeItemsAsync(zylinder.Id, [items[0], items[1], items[2]]);
+        await using (var ctx = _fx.CreateContext())
+        {
+            (await ctx.Files.FindAsync(items[0]))!.Missing = true;
+            ctx.PhotoVariants.Add(new PhotoVariant { FileId = items[1], OriginalFileId = items[5], Tools = "upscale", CreatedAtUtc = DateTime.UtcNow, BatchId = 0 });
+            ctx.MergedPhotos.Add(new MergedPhoto { FileId = items[2], Method = MergeMethod.Panorama, SourceCount = 2, Tools = "merge:panorama", RecipeJson = "{}", CreatedAtUtc = DateTime.UtcNow, BatchId = 0 });
+            await ctx.SaveChangesAsync();
+        }
+
+        (await service.AddItemsAsync(zylinder.Id, [items[0], items[1], items[2]])).Should().Be(0, "fehlende Datei, Fassung und Ergebnis gehören in keine Serie");
+        (await service.GetItemsAsync(zylinder.Id, includeExcluded: true)).Where(i => i.Origin == SeriesItemOrigin.Excluded).Should().HaveCount(3);
+    }
+
+    [Fact]
+    public async Task Hinzufuegen_nimmt_das_Foto_aus_der_anderen_Serie_und_neu_erkennen_laesst_es_dort()
+    {
+        var ids = await AddHandFolderAsync("Handy/Serien", [0, 1, 2, 100, 101, 102], T0.AddHours(2));
+        using var index = Index();
+        await index.RunPassAsync();
+        var service = Service(index);
+        var marks = await service.GetMarksAsync(ids);
+        var a = marks[ids[0]].SeriesId;
+        var b = marks[ids[3]].SeriesId;
+        a.Should().NotBe(b, "zwei Serienbilder im selben Ordner");
+
+        (await service.AddItemsAsync(b, [ids[0]])).Should().Be(1);
+
+        (await service.GetItemsAsync(a)).Select(i => i.FileId).Should().Equal([ids[1], ids[2]], "ein Foto gehört höchstens einer Serie — aus A herausgenommen");
+        (await service.GetAsync(a))!.ItemCount.Should().Be(2);
+        (await service.GetAsync(b))!.ItemCount.Should().Be(4);
+
+        await service.RedetectAsync(_libraryId);
+        await index.RunPassAsync();
+
+        (await service.GetMarksAsync([ids[0]]))[ids[0]].SeriesId.Should().Be(b, "„hinzugefügt“ geht vor „erkannt“ — die Handarbeit bleibt");
+        (await service.GetItemsAsync(a)).Select(i => i.FileId).Should().NotContain(ids[0]);
+        (await service.GetItemsAsync(b)).Select(i => i.FileId).Should().Contain(ids[0]);
+    }
+
+    [Fact]
+    public async Task Fuer_eine_verworfene_Serie_wird_kein_vorhandenes_Ergebnis_verknuepft()
+    {
+        using var index = Index();
+        await index.RunPassAsync();
+        var service = Service(index);
+        var kugel = await SeriesInAsync("Drohne/100_0001");
+        await using (var ctx = _fx.CreateContext())
+        {
+            ctx.MergedPhotoSources.RemoveRange(ctx.MergedPhotoSources);
+            ctx.MergedPhotos.RemoveRange(ctx.MergedPhotos);
+            await ctx.SaveChangesAsync();
+        }
+
+        await service.DismissAsync(kugel.Id);
+        await service.RedetectAsync(_libraryId);
+        var report = await index.RunPassAsync();
+
+        report.ExistingResults.Should().Be(0, "„Keine Serie“ — das breite Bild bleibt ein gewöhnliches Foto");
+        await using (var ctx = _fx.CreateContext())
+        {
+            (await ctx.MergedPhotos.CountAsync()).Should().Be(0);
+        }
+    }
+
+    [Fact]
+    public async Task Eine_gesperrte_Datei_holt_die_naechste_Sitzung_nach()
+    {
+        var locked = Path.Combine(_fx.LibraryRoot, "Drohne", "100_0002", "p_005.jpg");
+        using (var first = Index())
+        {
+            using var hold = new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            await first.RunPassAsync();
+        }
+
+        await using (var ctx = _fx.CreateContext())
+        {
+            (await ctx.FileCaptureDetails.CountAsync()).Should().Be(46, "die gesperrte Datei wird nicht als „nichts gefunden“ gemerkt");
+        }
+
+        using var next = Index(); // neue Sitzung
+        var report = await next.RunPassAsync();
+
+        report.Folders.Should().Be(2, "der Ordner mit Platzhaltern (wie bisher) und der mit der gesperrten Datei");
+        await using (var ctx = _fx.CreateContext())
+        {
+            (await ctx.FileCaptureDetails.CountAsync()).Should().Be(47);
+        }
+
+        (await next.RunPassAsync()).Folders.Should().Be(0, "in derselben Sitzung nicht noch einmal");
+    }
+
+    [Fact]
+    public async Task Eine_ausgefallene_Bildpruefung_holt_die_naechste_Sitzung_nach()
+    {
+        await AddHandFolderAsync("Handy/Burst", [0, 1, 2, 3], T0.AddHours(3));
+
+        // ganz ohne Bildprüfung (kein Dienst) gibt es nichts nachzuholen
+        using (var without = Index())
+        {
+            await without.RunPassAsync();
+        }
+
+        using (var again = Index())
+        {
+            (await again.RunPassAsync()).Folders.Should().Be(1, "nur der Ordner mit Platzhaltern");
+        }
+
+        using (var reset = Index())
+        {
+            await reset.RedetectAsync(_libraryId);
+        }
+
+        var offline = new OffOverlapProbe();
+        using (var first = Index(_probe, offline))
+        {
+            await first.RunPassAsync();
+        }
+
+        offline.Calls.Should().Be(0, "Hilfsprozess nicht verfügbar");
+        using var next = Index(_probe, offline); // neue Sitzung
+        var report = await next.RunPassAsync();
+
+        report.Folders.Should().Be(2, "der Ordner mit Platzhaltern (wie bisher) und der ohne Bildprüfung");
+        (await next.RunPassAsync()).Folders.Should().Be(0, "in derselben Sitzung nicht noch einmal");
+    }
+
+    [Fact]
+    public async Task Eine_gleichzeitige_Aenderung_des_Benutzers_ueberschreibt_der_Abgleich_nicht()
+    {
+        using var index = Index();
+        await index.RunPassAsync();
+        var service = Service(index);
+        var zylinder = await SeriesInAsync("Drohne/100_0002");
+        var first = (await service.GetItemsAsync(zylinder.Id))[0].FileId;
+        var folderId = zylinder.FolderId;
+        await using (var ctx = _fx.CreateContext())
+        {
+            // Dateiköpfe neu lesen lassen, damit der Probe im Ordner wieder gerufen wird
+            ctx.FileCaptureDetails.RemoveRange(ctx.FileCaptureDetails.Where(d => ctx.Files.Any(f => f.Id == d.FileId && f.FolderId == folderId)));
+            await ctx.SaveChangesAsync();
+        }
+
+        await service.RedetectAsync(_libraryId);
+        var last = Path.Combine(_fx.LibraryRoot, "Drohne", "100_0002", "p_020.jpg");
+        Task? user = null;
+        var probe = new HookProbe
+        {
+            OnRead = path =>
+            {
+                if (user is null && string.Equals(path, last, StringComparison.OrdinalIgnoreCase))
+                {
+                    // „herausnehmen“ des Benutzers ist schon unterwegs (hält die Schreibsperre), als die Erkennung den Ordner abgleicht
+                    var connection = _fx.ContextFactory.OpenSqliteConnection();
+                    var tx = connection.BeginTransaction();
+                    user = Task.Run(async () =>
+                    {
+                        await Task.Delay(1500);
+                        using (var cmd = connection.CreateCommand())
+                        {
+                            cmd.Transaction = tx;
+                            cmd.CommandText = $"UPDATE PhotoSeriesItems SET Origin = 2 WHERE SeriesId = {zylinder.Id} AND FileId = {first};";
+                            cmd.ExecuteNonQuery();
+                        }
+
+                        tx.Commit();
+                        tx.Dispose();
+                        connection.Dispose();
+                    });
+                }
+
+                return null;
+            },
+        };
+        using var racing = Index(probe);
+
+        await racing.RunPassAsync();
+        await user!;
+
+        (await service.GetItemsAsync(zylinder.Id, includeExcluded: true)).Single(i => i.FileId == first).Origin
+            .Should().Be(SeriesItemOrigin.Excluded, "der Abgleich liest den gespeicherten Stand in seiner Schreib-Transaktion");
+    }
+
+    [Fact]
+    public async Task Herausnehmen_zieht_die_Zeitspanne_nach_und_der_Stapel_plant_nur_offene_Serien()
+    {
+        using var index = Index();
+        await index.RunPassAsync();
+        var service = Service(index);
+        var kugel = await SeriesInAsync("Drohne/100_0001"); // mit vorhandenem Ergebnis: zusammengefügt
+        var zylinder = await SeriesInAsync("Drohne/100_0002");
+        var online = await SeriesInAsync("Drohne/100_0003");
+        var items = (await service.GetItemsAsync(zylinder.Id)).Select(i => i.FileId).ToList();
+
+        await service.ExcludeItemsAsync(zylinder.Id, [items[0], items[^1]]);
+
+        var after = (await service.GetAsync(zylinder.Id))!;
+        (after.FirstCapturedAt, after.LastCapturedAt).Should().Be((T0.AddMinutes(10).AddSeconds(2), T0.AddMinutes(10).AddSeconds(38)), "erstes und letztes Foto herausgenommen");
+
+        await service.DismissAsync(online.Id);
+        var batch = new SeriesBatchMerge(service, null!, new SeriesSettingsStore(_fx.ContextFactory), null!);
+        var plan = await batch.PlanAsync([kugel.Id, zylinder.Id, online.Id]);
+
+        plan.Series.Should().Be(1, "zusammengefügte und verworfene Serien zählen nicht mit");
+        plan.Groups.Sum(g => g.Count).Should().Be(1);
+        plan.Photos.Should().Be(19);
+    }
+
+    /// <summary>Probe mit Haken vor dem Lesen (Fehler einspeisen, gleichzeitige Änderung auslösen).</summary>
+    private sealed class HookProbe : IFileMetadataProbe
+    {
+        private readonly FileMetadataProbe _inner = new();
+
+        public Func<string, object?>? OnRead { get; set; }
+
+        public FileMetadata Read(string path)
+        {
+            OnRead?.Invoke(path);
+            return _inner.Read(path);
+        }
+    }
+
+    /// <summary>Bildprüfung ohne Hilfsprozess.</summary>
+    private sealed class OffOverlapProbe : IThumbnailOverlapProbe
+    {
+        public int Calls { get; private set; }
+
+        public bool IsAvailable => false;
+
+        public Task<IReadOnlyList<Lumora.Imaging.Protocol.OverlapMeasurement?>> MeasureAsync(IReadOnlyList<Lumora.Imaging.Protocol.OverlapPair> pairs, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult<IReadOnlyList<Lumora.Imaging.Protocol.OverlapMeasurement?>>([.. pairs.Select(_ => (Lumora.Imaging.Protocol.OverlapMeasurement?)null)]);
+        }
+
+        public Task ReleaseAsync() => Task.CompletedTask;
+    }
+
     /// <summary>Probe, der nur mitschreibt, welche Dateien gelesen werden (und dann wirklich liest).</summary>
     private sealed class SpyProbe : IFileMetadataProbe
     {

@@ -6,16 +6,35 @@ using Lumora.Services.Metadata;
 
 namespace Lumora.Imaging.Series;
 
-/// <summary>Stand eines Ordners für die Erkennung (Signatur aus dem Katalog, gespeicherter Stand).</summary>
+/// <summary>
+/// Stand eines Ordners für die Erkennung (Signatur aus dem Katalog, gespeicherter Stand). Der gespeicherte Stand trägt hinter der
+/// Signatur Anhänge: „|o{n}“ = so viele Kandidaten lagen nur online bzw. waren nicht erreichbar, „|r{n}“ = so oft fehlte etwas, das
+/// lokal hätte gelesen werden können (Datei gesperrt, Bildprüfung ausgefallen — Nachtrag 0.5.54). Beides prüft der erste Durchgang
+/// jeder Sitzung neu.
+/// </summary>
 internal sealed record SeriesFolderState(int FolderId, int LibraryId, string Path, int Images, string Signature, string? Stored)
 {
     public string Name => System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(Path));
 
-    /// <summary>Ohne den Anhang „|o…“ (Fotos nur online beim letzten Lauf).</summary>
-    public string? StoredBase => Stored is null ? null : Stored.Split("|o", 2)[0];
+    /// <summary>Ohne die Anhänge „|o…“ und „|r…“.</summary>
+    public string? StoredBase => Stored is null ? null : string.Join('|', Stored.Split('|').Where(p => Marker(p) is null));
 
     /// <summary>Beim letzten Lauf lagen so viele Kandidaten nur online bzw. waren nicht erreichbar.</summary>
-    public int StoredNotLocal => Stored is not null && Stored.Split("|o", 2) is [_, var o] && int.TryParse(o, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : 0;
+    public int StoredNotLocal => MarkerValue('o');
+
+    /// <summary>Beim letzten Lauf fehlte so oft etwas Lokales (gesperrte Datei, Bildprüfung nicht möglich).</summary>
+    public int StoredIncomplete => MarkerValue('r');
+
+    /// <summary>Gespeicherter Stand: Signatur plus Anhänge (nur, wenn es etwas nachzuholen gibt).</summary>
+    public static string Compose(string signature, int notLocal, int incomplete)
+        => string.Create(CultureInfo.InvariantCulture, $"{signature}{(notLocal > 0 ? $"|o{notLocal}" : string.Empty)}{(incomplete > 0 ? $"|r{incomplete}" : string.Empty)}");
+
+    private int MarkerValue(char kind)
+        => Stored?.Split('|').Select(Marker).FirstOrDefault(m => m is { } x && x.Kind == kind) is { } found ? found.Value : 0;
+
+    /// <summary>Ein Anhang „o12“ bzw. „r3“ (sonst null — die Teile der Signatur beginnen nie so).</summary>
+    private static (char Kind, int Value)? Marker(string part)
+        => part.Length >= 2 && part[0] is 'o' or 'r' && int.TryParse(part.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? (part[0], n) : null;
 }
 
 /// <summary>Eine Katalogzeile der Erkennung mit Pfad und Änderungszeit.</summary>
@@ -108,9 +127,10 @@ internal static class SeriesCatalog
     }
 
     /// <summary>Alle Bilder des Ordners mit Katalogzeile — auch „fehlt“-markierte (deren Handarbeit bleibt beim Abgleich).</summary>
-    public static HashSet<int> LoadFolderFileIds(SqliteConnection connection, int folderId)
+    public static HashSet<int> LoadFolderFileIds(SqliteConnection connection, int folderId, SqliteTransaction? tx = null)
     {
         using var cmd = connection.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = "SELECT Id FROM Files WHERE FolderId = $folder AND MediaType = 0;";
         cmd.Parameters.AddWithValue("$folder", folderId);
         var set = new HashSet<int>();
@@ -132,12 +152,16 @@ internal static class SeriesCatalog
          ORDER BY COALESCE(f.CapturedAt, f.ModifiedAtUtc), i.Position, i.FileId LIMIT 1)
         """;
 
-    /// <summary>Gespeicherte Serien des Ordners mit ihren Fotos.</summary>
-    public static List<(StoredSeries Series, StoredSeriesState Fields)> LoadStored(SqliteConnection connection, int folderId)
+    /// <summary>
+    /// Gespeicherte Serien des Ordners mit ihren Fotos — die Erkennung liest sie in ihrer Schreib-Transaktion (<paramref name="tx"/>,
+    /// Nachtrag 0.5.54), damit eine gleichzeitige Änderung des Benutzers nicht von einem älteren Stand überschrieben wird.
+    /// </summary>
+    public static List<(StoredSeries Series, StoredSeriesState Fields)> LoadStored(SqliteConnection connection, int folderId, SqliteTransaction? tx = null)
     {
         var heads = new Dictionary<int, StoredSeriesState>();
         using (var cmd = connection.CreateCommand())
         {
+            cmd.Transaction = tx;
             cmd.CommandText = "SELECT Id, State, Kind, SuggestedProjection, Confidence, Signature, ItemCount, SuggestedMethod, ReasonsJson FROM PhotoSeries WHERE FolderId = $folder ORDER BY Id;";
             cmd.Parameters.AddWithValue("$folder", folderId);
             using var r = cmd.ExecuteReader();
@@ -159,6 +183,7 @@ internal static class SeriesCatalog
         if (heads.Count > 0)
         {
             using var cmd = connection.CreateCommand();
+            cmd.Transaction = tx;
             cmd.CommandText = "SELECT i.SeriesId, i.FileId, i.Origin, i.Position, i.Role FROM PhotoSeriesItems i JOIN PhotoSeries s ON s.Id = i.SeriesId WHERE s.FolderId = $folder ORDER BY i.SeriesId, i.Position;";
             cmd.Parameters.AddWithValue("$folder", folderId);
             using var r = cmd.ExecuteReader();
@@ -424,10 +449,10 @@ internal static class SeriesCatalog
     {
         var inserted = Execute(connection, tx, """
             INSERT OR IGNORE INTO MergedPhotos (FileId, Method, Projection, SourceCount, SeriesId, Tools, RecipeJson, CreatedAtUtc, BatchId)
-            SELECT $file, 0, $projection, $count, $series, 'extern', '{}', $now, 0 WHERE EXISTS (SELECT 1 FROM Files WHERE Id = $file);
+            SELECT $file, 0, $projection, $count, $series, $tools, '{}', $now, 0 WHERE EXISTS (SELECT 1 FROM Files WHERE Id = $file);
             """,
             ("$file", resultFileId), ("$projection", projection is { } p && p != PanoramaProjection.Auto ? (int)p : DBNull.Value),
-            ("$count", sources.Count), ("$series", seriesId), ("$now", ToUnix(now)));
+            ("$count", sources.Count), ("$series", seriesId), ("$tools", Lumora.Services.Merge.MergedPhotoInfo.ExternalTools), ("$now", ToUnix(now)));
         if (inserted == 0)
         {
             return false;
@@ -449,14 +474,17 @@ internal static class SeriesCatalog
         return true;
     }
 
-    /// <summary>Stand des Ordners merken (Signatur plus Zahl der nicht lokalen Kandidaten).</summary>
-    public static void WriteFolderScan(SqliteConnection connection, SqliteTransaction tx, int folderId, string signature, int notLocal, DateTime now)
+    /// <summary>
+    /// Stand des Ordners merken: Signatur plus Zahl der nicht lokalen Kandidaten („|o“) und der Lücken, die lokal nachzuholen sind
+    /// („|r“: gesperrte Datei, Bildprüfung ausgefallen — Nachtrag 0.5.54).
+    /// </summary>
+    public static void WriteFolderScan(SqliteConnection connection, SqliteTransaction tx, int folderId, string signature, int notLocal, DateTime now, int incomplete = 0)
         => Execute(connection, tx, """
             INSERT INTO SeriesFolderScans (FolderId, Signature, DetectorVersion, ScannedAtUtc)
             SELECT $folder, $sig, $version, $now WHERE EXISTS (SELECT 1 FROM Folders WHERE Id = $folder)
             ON CONFLICT(FolderId) DO UPDATE SET Signature = excluded.Signature, DetectorVersion = excluded.DetectorVersion, ScannedAtUtc = excluded.ScannedAtUtc;
             """,
-            ("$folder", folderId), ("$sig", notLocal > 0 ? string.Create(CultureInfo.InvariantCulture, $"{signature}|o{notLocal}") : signature),
+            ("$folder", folderId), ("$sig", SeriesFolderState.Compose(signature, notLocal, incomplete)),
             ("$version", SeriesLimits.DetectorVersion), ("$now", ToUnix(now)));
 
     internal static int Execute(SqliteConnection connection, SqliteTransaction? tx, string sql, params (string Name, object Value)[] parameters)

@@ -260,6 +260,16 @@ public static class SeriesTexts
 
     public const string MenuAddTo = "Zur Serie hinzufügen";
 
+    /// <summary>
+    /// Warum „Zur Serie hinzufügen“ für diese Kachel gesperrt ist (Nachtrag 0.5.54: nur vorhandene Einzelbilder — keine fehlende Datei,
+    /// kein zusammengefügtes Ergebnis, keine verbesserte Fassung); null = frei.
+    /// </summary>
+    public static string? AddToBlockedReason(Lumora.Gallery.ViewModels.GalleryItem item)
+        => item.Missing ? "Die Datei fehlt — nur vorhandene Fotos lassen sich einer Serie hinzufügen."
+            : item.IsMergeResult ? "Ein zusammengefügtes Ergebnis gehört nicht in eine Serie — es entsteht aus ihr."
+            : item.IsVariant ? "Eine verbesserte Fassung gehört nicht in eine Serie — nur das Original."
+            : null;
+
     public const string SearchSameSeries = "Gleiche Serie";
 
     /// <summary>Bedingung der „Suchen ▸ Gleiche Serie“-Treffer.</summary>

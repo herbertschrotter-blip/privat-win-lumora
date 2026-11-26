@@ -45,7 +45,8 @@ public sealed record MergeRecipe(
 
         try
         {
-            return JsonSerializer.Deserialize<MergeRecipe>(json, Json);
+            // „{}“ (schon vorhandenes Ergebnis, Tools „extern“) bzw. ein Rumpf ohne Optionen ist kein Rezept (Nachtrag 0.5.54)
+            return JsonSerializer.Deserialize<MergeRecipe>(json, Json) is { Options: not null, Sources: not null, Alignment: not null } recipe ? recipe : null;
         }
         catch (JsonException)
         {

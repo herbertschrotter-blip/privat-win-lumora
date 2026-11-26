@@ -29,6 +29,25 @@ public sealed class FileMetadataProbeTests : IDisposable
     }
 
     [Fact]
+    public void Eine_gesperrte_Datei_wird_nicht_als_leer_gemerkt()
+    {
+        // Nachtrag 0.5.54: ein Lesefehler galt bis zur nächsten Änderung der Datei als „nichts gefunden“
+        var path = Path.Combine(_dir, "IMG_20240712_153012.jpg");
+        File.WriteAllBytes(path, new byte[64]);
+        var probe = new FileMetadataProbe();
+
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            probe.Read(path).Should().Be(FileMetadata.Empty, "gesperrt");
+        }
+
+        probe.Read(path);
+        probe.Reads.Should().Be(2, "nach dem Entsperren liest der nächste Aufruf neu");
+        probe.Read(path);
+        probe.Reads.Should().Be(2, "ein gelungenes Lesen bleibt gemerkt");
+    }
+
+    [Fact]
     public void Fehlende_Datei_ergibt_leer_ohne_Lesen()
     {
         var probe = new FileMetadataProbe();

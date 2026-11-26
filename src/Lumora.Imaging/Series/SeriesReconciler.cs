@@ -23,7 +23,8 @@ public sealed record SeriesPlan(IReadOnlyList<PlannedSeries> Keep, IReadOnlyList
 /// Abgleich (ADR-0078 Punkt 4, <c>SeriesReconciler</c>): eine erkannte und eine gespeicherte Serie sind dieselbe, wenn sie
 /// mindestens 50 % der Fotos teilen (bezogen auf die kleinere). Der Benutzerzustand bleibt: gesehen, verworfen, von Hand
 /// hinzugefügte (Origin 1) und herausgenommene Fotos (Origin 2) — Letztere bleiben draußen, auch wenn die Erkennung sie wieder
-/// findet. Nicht mehr erkannte Serien verschwinden, außer sie sind verworfen oder von Hand angepasst (dann bleiben sie mit ihren noch
+/// findet; von Hand hinzugefügte gehören ihrer Serie, bevor erkannte Serien Fotos zugeteilt bekommen (Nachtrag 0.5.54). Nicht mehr
+/// erkannte Serien verschwinden, außer sie sind verworfen oder von Hand angepasst (dann bleiben sie mit ihren noch
 /// im Ordner liegenden Fotos — ohne die, die jetzt eine erkannte Serie trägt). Eine Serie bleibt in einem Ordner: Fotos, die ihn
 /// verlassen haben, fallen heraus; „fehlt“-markierte zählen als im Ordner (ihre Handarbeit bleibt, bis sie zurückkehren). Rein.
 /// </summary>
@@ -39,6 +40,17 @@ public static class SeriesReconciler
         var delete = new List<int>();
         var matched = new HashSet<int>();
         var claimed = new HashSet<int>(); // Fotos, die schon eine erkannte Serie trägt
+
+        // „hinzugefügt“ geht vor „erkannt“ (Nachtrag 0.5.54): von Hand in eine Serie gelegte Fotos sind beansprucht, bevor erkannte
+        // Serien zugeteilt werden — die nächste Erkennung verwirft die Handarbeit nicht still (bei Altbeständen gewinnt die ältere Serie)
+        var addedTo = new Dictionary<int, int>();
+        foreach (var s in stored.OrderBy(s => s.Id))
+        {
+            foreach (var item in s.Items.Where(i => i.Origin == SeriesItemOrigin.Added && inFolder.Contains(i.FileId)))
+            {
+                addedTo.TryAdd(item.FileId, s.Id);
+            }
+        }
 
         // größte zuerst: eine große erkannte Serie gewinnt gegen kleine Reste
         foreach (var d in detected.OrderByDescending(x => x.Items.Count))
@@ -72,9 +84,10 @@ public static class SeriesReconciler
             if (best is not null)
             {
                 matched.Add(best.Id);
+                var owner = best.Id;
                 var excluded = best.Items.Where(i => i.Origin == SeriesItemOrigin.Excluded && inFolder.Contains(i.FileId)).Select(i => i.FileId).ToHashSet();
-                var added = best.Items.Where(i => i.Origin == SeriesItemOrigin.Added && inFolder.Contains(i.FileId)).Select(i => i.FileId).ToHashSet();
-                foreach (var id in ids.Where(i => !excluded.Contains(i) && !added.Contains(i) && !claimed.Contains(i)))
+                var added = best.Items.Where(i => i.Origin == SeriesItemOrigin.Added && inFolder.Contains(i.FileId) && !OwnedElsewhere(i.FileId, owner)).Select(i => i.FileId).ToHashSet();
+                foreach (var id in ids.Where(i => !excluded.Contains(i) && !added.Contains(i) && !claimed.Contains(i) && !OwnedElsewhere(i, owner)))
                 {
                     items.Add((id, roles[id].Time, roles[id].Role, SeriesItemOrigin.Detected));
                 }
@@ -91,7 +104,7 @@ public static class SeriesReconciler
             }
             else
             {
-                foreach (var id in ids.Where(i => !claimed.Contains(i)))
+                foreach (var id in ids.Where(i => !claimed.Contains(i) && !addedTo.ContainsKey(i)))
                 {
                     items.Add((id, roles[id].Time, roles[id].Role, SeriesItemOrigin.Detected));
                 }
@@ -117,8 +130,11 @@ public static class SeriesReconciler
 
         foreach (var s in stored.Where(s => !matched.Contains(s.Id)))
         {
-            // erkannte Fotos, die jetzt eine erkannte Serie trägt, gehören nur noch dorthin (ein Foto in höchstens einer Serie)
-            var remaining = s.Items.Where(i => inFolder.Contains(i.FileId) && !(i.Origin == SeriesItemOrigin.Detected && claimed.Contains(i.FileId))).ToList();
+            // erkannte Fotos, die jetzt eine erkannte Serie trägt, gehören nur noch dorthin (ein Foto in höchstens einer Serie); von
+            // Hand anderswohin gelegte ebenso
+            var remaining = s.Items.Where(i => inFolder.Contains(i.FileId)
+                                               && !(i.Origin == SeriesItemOrigin.Detected && claimed.Contains(i.FileId))
+                                               && !(i.Origin != SeriesItemOrigin.Excluded && OwnedElsewhere(i.FileId, s.Id))).ToList();
             var userState = s.State == SeriesState.Dismissed || remaining.Any(i => i.Origin is SeriesItemOrigin.Added or SeriesItemOrigin.Excluded);
             if (!userState || remaining.All(i => i.Origin == SeriesItemOrigin.Excluded))
             {
@@ -133,6 +149,9 @@ public static class SeriesReconciler
         }
 
         return new SeriesPlan(keep, delete);
+
+        // von Hand in eine ANDERE Serie gelegt
+        bool OwnedElsewhere(int fileId, int seriesId) => addedTo.TryGetValue(fileId, out var owner) && owner != seriesId;
     }
 
     private static List<PlannedSeriesItem> Ordered(List<(int FileId, DateTime? Time, string? Role, SeriesItemOrigin Origin)> items, DetectedSeries d)

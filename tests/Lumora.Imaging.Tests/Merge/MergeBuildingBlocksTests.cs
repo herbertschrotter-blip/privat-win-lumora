@@ -45,6 +45,14 @@ public sealed class MergeBuildingBlocksTests
     }
 
     [Fact]
+    public void Leeres_Rezept_eines_externen_Ergebnisses_ist_kein_Rezept()
+    {
+        // Nachtrag 0.5.54: die Serien-Erkennung speichert für ein schon vorhandenes Ergebnis „{}“ — das ergab ein Rezept ohne Optionen
+        MergeRecipe.FromJson("{}").Should().BeNull();
+        MergeRecipe.FromJson("{\"version\":1}").Should().BeNull();
+    }
+
+    [Fact]
     public void Speicherbudget_liegt_unter_dem_freien_Arbeitsspeicher()
     {
         var (total, available) = MergeMemoryBudget.Query();

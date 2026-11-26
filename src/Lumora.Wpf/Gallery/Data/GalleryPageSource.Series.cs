@@ -36,8 +36,8 @@ public sealed partial record GalleryQuery
 {
     /// <summary>
     /// Quellen zusammengefügter Serien ausblenden, wenn ihr Ergebnis im Bereich bzw. im gefilterten Ordner liegt (Einstellung, Standard
-    /// an). Wirkt nicht neben einem Serien-Filter, einer geöffneten Serie oder einer Suche nach Dateien („Suchen ▸ Quellen“) — dort will
-    /// man die Quellen sehen.
+    /// an). Wirkt nur, wenn das Ergebnis den übrigen Filter ebenso erfüllen kann (<see cref="GalleryPageSource.CollapsesSources"/>) —
+    /// nicht neben einem Serien-Filter, einer geöffneten Serie, einer Suche oder einem Filter, den das Ergebnis nicht teilt.
     /// </summary>
     public bool CollapseMergedSources { get; init; }
 }
@@ -110,13 +110,29 @@ public sealed partial class GalleryPageSource
     }
 
     /// <summary>
-    /// „Quellen einklappen“ für den Ordnerteil: nur mit Einstellung, ohne Serien-Filter, ohne Suche nach Dateien und nur, wenn es
-    /// Ergebnisse mit Quellen gibt (billig über den Primärschlüssel). Ergebnis im Bereich: im gefilterten Ordner(-Teilbaum) bzw. in
-    /// den Bibliotheken des Bereichs.
+    /// Darf „Quellen einklappen“ wirken (Nachtrag 0.5.54)? Eine Quelle verschwindet nur, wenn ihr Ergebnis an ihrer Stelle erscheinen
+    /// kann — also nie neben einem Filter, den das Ergebnis nicht teilen muss: Suchbegriff, Tags, Personen, Kategorien, Motive bzw.
+    /// Bildinhalt, Ort und Kartenausschnitt, Doppelte, Lieblinge, Tour, Album, Ablage (im Zweifel ebenfalls nicht) — und nie neben dem
+    /// Serien-Filter bzw. einer geöffneten Serie. Dateiart, Ordner, Favoriten und Mindest-Bewertung bleiben: Letztere prüft
+    /// <see cref="CollapseSourcesClause"/> am Ergebnis selbst.
+    /// </summary>
+    internal static bool CollapsesSources(GalleryQuery query)
+        => query.CollapseMergedSources
+           && query.Filter.Series is null
+           && !query.HasSearch && query.MotifOnlySearchTerm is null
+           && !query.HasTagFilter && !query.HasPersonFilter && query.ActiveCategoryFilters.Count == 0 && !query.HasMotifFilter
+           && query.Filter.Place is not { IsActive: true } && query.Filter.Geo is not { IsActive: true }
+           && query.Filter.Duplicates is null && !query.Filter.LovedOnly && query.Filter.Tour is null
+           && query.AlbumId is null && query.Filter.Location == GalleryLocation.Anywhere;
+
+    /// <summary>
+    /// „Quellen einklappen“ für den Ordnerteil: nur wenn <see cref="CollapsesSources"/> und es Ergebnisse mit Quellen gibt (billig über
+    /// den Primärschlüssel). Ergebnis im Bereich: im gefilterten Ordner(-Teilbaum) bzw. in den Bibliotheken des Bereichs — und es erfüllt
+    /// „Nur Favoriten“ bzw. die Mindest-Bewertung selbst.
     /// </summary>
     private static string CollapseSourcesClause(SqliteConnection conn, GalleryQuery query, FolderClause folder)
     {
-        if (!query.CollapseMergedSources || query.Filter.Series is not null || query.ContentSearchIds is not null || !HasMergedSources(conn))
+        if (!CollapsesSources(query) || !HasMergedSources(conn))
         {
             return string.Empty;
         }
@@ -126,6 +142,16 @@ public sealed partial class GalleryPageSource
             : folder.Path is null
                 ? "rz.FolderId = $folderId"
                 : $"rz.FolderId IN ({SubtreeFoldersSql(query, "cf")})";
+        if (query.Filter.FavoritesOnly)
+        {
+            resultScope += " AND rz.IsFavorite = 1";
+        }
+
+        if (query.Filter.EffectiveMinRating > 0)
+        {
+            resultScope += string.Create(CultureInfo.InvariantCulture, $" AND rz.Rating >= {query.Filter.EffectiveMinRating}");
+        }
+
         return "\n  AND f.Id NOT IN (" + SeriesSql.CollapsedSourceIds(resultScope) + ")";
     }
 

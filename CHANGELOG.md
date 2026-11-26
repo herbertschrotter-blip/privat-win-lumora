@@ -3,6 +3,54 @@
 Alle nennenswerten Änderungen an Lumora (bis 0.2.48 „PhotoViewer V3“). Format: `[Version] — Datum`, oberster Eintrag = aktuelle Version
 (Versionsquelle für das Commit-Profil in `CLAUDE.md`).
 
+## [0.5.54] — 2026-11-26
+
+### Imaging + Wpf — Serien Stufe 2: Befunde aus der Prüfung (ADR-0078 Nachtrag 0.5.54)
+- **Ein Fehler in einem Ordner hält die Erkennung nicht mehr auf:** Die Suche nach schon vorhandenen Ergebnissen nahm alle Fotos
+  einer Panorama-Serie als Quellen, auch hinzugefügte — ein „fehlt“-markiertes, ein Ergebnis oder eine Fassung darunter warf eine
+  `KeyNotFoundException`, und kein Ordner mit höherer Id wurde je wieder erkannt. Jetzt zählen nur Fotos, die die Erkennung im Ordner
+  kennt; jeder unerwartete Fehler bleibt in seinem Ordner (protokolliert, ohne neuen Stand, in einem späteren Durchgang noch einmal
+  — nicht im selben; nach drei Fehlschlägen ruht der Ordner bis zum nächsten Start).
+- **„Zur Serie hinzufügen“** nimmt nur vorhandene Einzelbilder (keine fehlenden Dateien, keine Ergebnisse, keine Fassungen; der
+  Menüeintrag ist für eine solche einzelne Kachel ausgegraut mit Grund) und **nimmt das Foto in derselben Transaktion aus jeder
+  anderen Serie** (dort herausgenommen, Zahl, Titelbild und Zeitspanne nachgezogen). Im Abgleich geht „hinzugefügt“ vor „erkannt“ — „neu erkennen“
+  verwirft die Handarbeit nicht mehr still.
+- **DJI-Ordner, der teils nur in OneDrive liegt, bleibt ein Panorama:** Die DJI-Regel greift vor der Kamera-Gruppierung — Fotos
+  ohne Kamera (Platzhalter) gehören zum Lauf der Drohne. Die Aufnahmeart folgt nur dann aus dem Gimbal, wenn er für ≥ 80 % der Fotos
+  des Laufs bekannt ist, sonst „Automatisch“ (0,6, kein Ein-Klick, kein Stapel); der Hinweis „nur in OneDrive“ steht, sobald ein Foto
+  des Laufs nur online liegt. Vorher: 26 Fotos (6 nur online) ergaben „Zylinder 0,95“ aus 20 und „Automatisch“ aus 6.
+- **„Quellen einklappen“ versteckt keine Treffer mehr:** nicht neben Suchbegriff, Tag-, Personen-, Kategorie-, Motiv-, Orts- und
+  Kartenfilter, Doppelte, Lieblinge, Tour, Album und Ablage; bei „Nur Favoriten“ bzw. Mindest-Bewertung nur, wenn das Ergebnis sie
+  selbst erfüllt. Den Dateinamen eines Einzelbilds suchen findet es wieder.
+- **Vorhandene Ergebnisse** werden für „Keine Serie“ nicht mehr verknüpft.
+- **Gesperrte Datei, ausgefallene Bildprüfung:** Der Ordner merkt sich das im Stand (Anhang „|r“, wie „|o“ für OneDrive) und der erste
+  Durchgang jeder Sitzung prüft ihn neu (nicht, wenn kein Nachbarpaar lokal liegt). `FileMetadataProbe` merkt sich einen
+  Lesefehler nicht mehr als „leer“, und ein kaputtes XMP kostet nicht mehr Datum und Ort.
+- **Gleichzeitige Änderungen des Benutzers** („herausnehmen“, „hinzufügen“, „Keine Serie“, Rückgängig) überschreibt der Abgleich nicht
+  mehr: gespeicherte Serien und Ordnerinhalt liest er in seiner Schreib-Transaktion.
+- **Kleineres:** „herausnehmen“/„hinzufügen“ ziehen die Zeitspanne der Serie nach; ein schon vorhandenes Ergebnis („extern“, Rezept
+  `{}`) zeigt in der Lightbox wieder alle Zeilen (vorher eine gefangene `NullReferenceException`; `MergeRecipe.FromJson` liefert für
+  ein Rezept ohne Optionen null); der Stapel plant nur offene Serien (gewählte Titelkacheln zusammengefügter oder verworfener Serien
+  zählten mit).
+- **Flyout „Serien“:** Das scheinbar abgeschnittene, von den Ansichts-Knöpfen überdeckte Flyout war ein Fehler der Bildschirmfotos
+  (`WindowCapture.TrySaveWithPopups` zeichnete das Kind mit seinem Schatten-Effekt verschoben und rechts beschnitten) — jetzt wird das
+  ganze Popup-Fenster an seiner Lage gezeichnet. Dazu bleibt das Flyout bei schmalem Fenster (Zeile „Inhalt“ umgebrochen) ganz im
+  Fenster statt über den linken Rand hinaus. UI-Rundgang: Flyout hell/dunkel bei 1440 und 1100 px mit Lage im Fenster, Gegenprobe der
+  Zahl „sichtbar für den Stapel“.
+- **Tests** (zuerst rot gegen 0.5.53): Erkennung läuft nach Fehler im Ordner weiter, wieder aufgenommenes fehlendes Foto, Hinzufügen
+  nur Einzelbilder, Hinzufügen nimmt aus der anderen Serie und überlebt „neu erkennen“, Abgleich „hinzugefügt vor erkannt“, DJI 20
+  lokal + 6 online, verworfene Serie ohne Ergebnis-Suche, gesperrte Datei und ausgefallene Bildprüfung in der nächsten Sitzung,
+  gleichzeitige Änderung, Zeitspanne und Stapel-Plan, Probe merkt keinen Lesefehler, leeres Rezept, Lightbox „extern“, Suche und
+  Favoriten mit „Quellen einklappen“; dazu Filterregel, Menüeintrag, Flyout-Lage, Ordner-Stand, Ruhe nach drei Fehlschlägen, kein
+  Nachholen ohne Bildprüfung.
+
+### Offen
+- Das Untermenü „Bearbeiten ▸“ zeigt im Rauchtest-Bild oben keinen Rand: das Popup-Fenster schneidet den oberen Rand seines Inhalts
+  ab (vermutlich die Untermenü-Vorlage von WPF-UI, wenn WPF es zum Bildschirmrand hin nach oben schiebt) — sichtbar erst mit der
+  genaueren Aufnahme; am echten Bildschirm zu prüfen.
+- Weiter offen aus 0.5.53: falsch zugeordnete eigene Ergebnis-Datei lösen; Filter „Serien“ im intelligenten Album; Serien im
+  Rechtsklick der Lightbox; Titelkachel nach dem Zusammenfügen als Ergebnis.
+
 ## [0.5.53] — 2026-11-26
 
 ### Wpf — Serien Stufe 2 Teil B: Rahmen, Leiste, Ein-Klick, Stapel (ADR-0078 Nachtrag 0.5.53)
