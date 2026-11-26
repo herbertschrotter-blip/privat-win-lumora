@@ -1,7 +1,8 @@
 # ADR-0078: Serien und Zusammenfügen — aus mehreren Fotos eines, Serien still erkannt, Ergebnis als neue verknüpfte Datei
 
 - **Status:** Accepted (Herbert, 2026-11-18, mit Mockup 28; seine Entscheidungen zu den offenen Punkten und zum Nachtrag
-  0.5.44 stehen im Abschnitt „Abnahme 2026-11-18“ am Ende und gehen dem Text darüber und dem Mockup vor)
+  0.5.44 stehen im Abschnitt „Abnahme 2026-11-18“ am Ende und gehen dem Text darüber und dem Mockup vor); Stufe 2 abgenommen
+  2026-11-26
 - **Datum:** 2026-11-17
 - **Entscheider:** Herbert Schrotter (Wünsche, Namen „Serien“ und „Zusammenfügen …“, Projekt `Lumora.Imaging`, Reihenfolge der Verfahren;
   Zeit und Ort von der ersten Quelle mit Angabe samt GPS-Höhe, Punkt 10; Gespräch 2026-11-17), Claude (Konzept: zwei unabhängige Entwürfe bewertet und zu diesem zusammengeführt, Detailentscheidungen
@@ -593,7 +594,7 @@ der Erkennung und dem Stapel (Stufe 2) bequem abarbeiten, und RAW, 16K und „Vo
 > eigene 16-bit-Entwicklung der DNG; danach folgt eine eigene Stufe 3b (360°-Rundum-Ansicht in der Lightbox); die
 > Einzelbild-Werkzeuge Geraderichten, Perspektive und Himmel kommen nach Stufe 6. Stufe 1 ist gebaut (0.5.46 Teil A, 0.5.47
 > Teil B), Stufe 2 ebenso (0.5.52 Teil A: Erkennung, Schema, Hintergrund, Dienste — Nachtrag 0.5.52; 0.5.53 Teil B: Oberfläche —
-> Nachtrag 0.5.53); die Abnahme von Stufe 2 steht bei Herbert aus.
+> Nachtrag 0.5.53, Befunde 0.5.54) und von Herbert am 2026-11-26 abgenommen (Abschnitt „Abnahme Stufe 2 — 2026-11-26“ am Ende).
 
 ### 20. Ausblick (nicht Teil dieses Vorhabens)
 
@@ -1525,3 +1526,27 @@ war oder sich ändert:
     Inhalt ohne Versatz, Abschneidung über den Ausschnitt der Popup-Wurzel, auch eine Sekunde später unverändert). Die alte Aufnahme
     zeichnete den unbeschnittenen Inhalt und verdeckte das. Vermutlich die Untermenü-Vorlage von WPF-UI, wenn WPF das Untermenü zum
     Bildschirmrand hin nach oben schiebt; am echten Bildschirm zu prüfen.
+
+## Abnahme Stufe 2 — 2026-11-26
+
+Herbert hat Stufe 2 in der laufenden App 0.5.54 auf seinem Katalog getestet und abgenommen („test erledigt“) und den Bau von
+Stufe 3 freigegeben. Sein Protokoll zeigt Filter, Flyout und Serien-Leiste im Einsatz, keine Fehler und keine Warnungen.
+
+Gegen die Abnahme in Punkt 19, gemessen an einer Kopie seines Katalogs nach dem ersten Serien-Durchgang (230 Ordner, 13 387 Fotos,
+34 s, 0 Fotos nur online, keine Datei geöffnet, die nicht lokal lag):
+
+| Aufnahmeart (DJI-Ordner) | Soll laut Punkt 19 (110 Ordner) | im Katalog | erkannt | Bildzahl |
+|---|---|---|---|---|
+| Kugel 360° | 48 | 15 | 15 | je 26 |
+| Zylinder | 43 | 17 | 17 | je 21 |
+| Perspektive | 6 | 1 | 1 | 9 |
+| Vertikal | 3 | 5 | 5 | 4 × 3, 1 × 4 |
+| zusammen | 110 | 38 | 38 | — |
+
+Im Katalog liegen erst 38 der 110 Drohnen-Ordner; alle 38 sind als Panorama-Serie mit der Aufnahmeart aus den Gimbal-Winkeln
+erkannt. Die übrigen 72 werden erkannt, sobald Herbert sie einliest — derselbe Weg, nicht eigens nachgemessen. Der Erstlauf hat
+Galerie und Lightbox nach Herberts Test nicht spürbar gebremst.
+
+Offen aus Stufe 2 (nicht Teil der Abnahme, Nachtrag 0.5.53 Nr. 19 und 0.5.54 Nr. 12): falsch zugeordnete eigene Ergebnis-Datei
+lösen, Arten und Zustand im intelligenten Album speichern, Serien im Rechtsklick der Lightbox, Titelkachel nach dem Zusammenfügen
+als Ergebnis, Untermenü „Bearbeiten ▸“ oben ohne Rand (am echten Bildschirm zu prüfen). Die Probe-Vorschau gehört zu Stufe 3.

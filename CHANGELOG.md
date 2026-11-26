@@ -3,6 +3,16 @@
 Alle nennenswerten Änderungen an Lumora (bis 0.2.48 „PhotoViewer V3“). Format: `[Version] — Datum`, oberster Eintrag = aktuelle Version
 (Versionsquelle für das Commit-Profil in `CLAUDE.md`).
 
+## [0.5.55] — 2026-11-26
+
+### Docs — Abnahme Serien Stufe 2 (ADR-0078 „Abnahme Stufe 2 — 2026-11-26“)
+- Herbert hat Stufe 2 (Serien-Erkennung, farbiger Rahmen, Chip, Serien-Leiste, Stapel) in der laufenden App 0.5.54 getestet und
+  abgenommen; Stufe 3 ist freigegeben.
+- Messung an einer Katalog-Kopie: alle 38 Drohnen-Ordner, die im Katalog liegen, als Panorama mit Aufnahmeart erkannt (15 Kugel,
+  17 Zylinder, 1 Perspektive, 5 Vertikal); 0 Fotos nur online, nichts heruntergeladen. Die übrigen 72 der 110 Ordner sind noch nicht
+  eingelesen.
+- PLAN Kap. 7 und die ADR-Übersicht nennen die Abnahme; die offenen Punkte aus Stufe 2 stehen im ADR.
+
 ## [0.5.54] — 2026-11-26
 
 ### Imaging + Wpf — Serien Stufe 2: Befunde aus der Prüfung (ADR-0078 Nachtrag 0.5.54)
