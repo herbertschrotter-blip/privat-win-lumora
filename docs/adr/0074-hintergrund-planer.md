@@ -260,7 +260,7 @@ und hält alle Hintergrund-Aufgaben an.
 eine Datei nach der anderen, nur wenn nichts anderes ansteht. Die Pflege (ältere Größen ersetzen) geht vor, weil sie
 `PendingCount` belegt.
 
-**Referenzen:** `src/Lumora.Services/Thumbnails/ThumbnailStockService.cs`, `ThumbnailService.Stock.cs`,
+**Referenzen (0.5.40):** `src/Lumora.Services/Thumbnails/ThumbnailStockService.cs`, `ThumbnailService.Stock.cs`,
 `ThumbnailStockSettingsStore.cs`, `ThumbnailStockServiceCollectionExtensions.cs`, `ThumbnailCacheCleaner.cs`;
 `src/Lumora.Wpf/Settings/ThumbnailStock/ThumbnailStockSettingsViewModel.cs`. Tests:
 `tests/Lumora.Tests/Thumbnails/ThumbnailStockTests.cs`, `tests/Lumora.Tests/Thumbnails/ThumbnailServicePauseTests.cs`,
@@ -268,3 +268,31 @@ eine Datei nach der anderen, nur wenn nichts anderes ansteht. Die Pflege (älter
 `tests/Lumora.Wpf.Tests/Settings/ThumbnailCacheClearSettingsTests.cs`;
 Rauchtest-Schritt „Vorschaubilder auf Vorrat“.
 
+## Nachtrag 0.5.52 — Serien erkennen: Vorrang 3 (ADR-0078 Stufe 2)
+
+**Anlass:** ADR-0078 Punkt 4 und Abnahme Nr. 8 (Herbert, 2026-11-18): Die Serien-Erkennung liest nur Dateiköpfe der Kandidaten
+und bringt sichtbaren Nutzen; die Prüfsummen und die Vorschaubilder auf Vorrat lesen ganze Dateien über Stunden und würden sie in
+einer großen Bibliothek um Tage verschieben.
+
+**Entscheidung:**
+- Neue Aufgabe der Datei-Spur **`BackgroundJob.Series`** („Serien“) mit **Vorrang 3**, nach Foto-Güte (2). Dahinter rücken
+  **`Checksums` auf 4** (vorher 3, Nachtrag 0.5.18) und **`ThumbnailStock` auf 5** (vorher 4, Nachtrag 0.5.40). Reihenfolge damit:
+  Datum/Orte/Genauigkeit 0, Doppelte 1, Foto-Güte 2, Serien 3, Prüfsummen 4, Vorrat 5.
+- **Abgabe:** Die Erkennung holt die Spur je Stapel (bis 500 Fotos, ein Ordner bleibt eine Einheit) und fragt **nach jedem
+  Ordner** `CanRun(Series)` und `HasWaitingAhead(Series)` — wartet Datum/Orte, Doppelte oder Foto-Güte, gibt sie die Spur ab.
+  Zusätzlich fragt sie **mitten in einem Ordner** alle 16 Dateiköpfe und vor jeder Bildprüfung: hält der Planer sie an (Vorrang
+  für Lightbox/Galerie, Einlesen, Katalog-Umzug), wartet sie dort; ist sie bzw. sind alle pausiert, bricht sie den Ordner ab,
+  gibt die Spur frei und nimmt ihn später noch einmal. Gemessen (Abnahme-Messung ADR-0078 Nachtrag 0.5.52): längste Strecke
+  ohne Rückfrage 0,7–1,0 s.
+- **Bildprüfung** (Stufe C, ORB im Hilfsprozess) braucht keine eigene Erlaubnis: sie läuft innerhalb der Spur, mit zwei Threads
+  und niedriger Prozess-Priorität (`BackgroundCpu`), nie als schwerer Lauf.
+- **Aktivitäts-Anzeige:** Eintrag „Serien erkennen“ (`ActivityKind.Series = 19`) mit Fortschritt und Pause/Fortsetzen über den
+  Planer wie die übrigen Dateidienste, nur solange es läuft; unter „Zuletzt fertig“ nichts.
+
+**Folgen:** Prüfsummen und Vorrat beginnen in einer neuen großen Bibliothek erst nach dem Erstlauf der Serien (der liest nur die
+Köpfe der Kandidaten — an einer Kopie des eigenen Katalogs 13 387 Fotos in 38–86 s). Die Texte „wartet — zuerst …“ nennen „Serien“.
+
+**Referenzen:** `src/Lumora.Services/Background/BackgroundPlanner.cs` (Vorrang, `JobNames`), `src/Lumora.Imaging/Series/SeriesIndexService.cs`,
+`src/Lumora.Services/Activity/ActivityBridge.Indexes.cs`. Tests: `tests/Lumora.Tests/Background/BackgroundPlannerTests.cs`
+(`Serien_haben_Vorrang_3_vor_Pruefsummen_4_und_Vorrat_5_…`), `tests/Lumora.Tests/Activity/SeriesActivityTests.cs`,
+`tests/Lumora.Imaging.Tests/Series/SeriesIndexServiceTests.cs` (Abgabe und Vorrang des Benutzers).

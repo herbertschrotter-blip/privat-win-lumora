@@ -559,6 +559,16 @@ public partial class App : Application, ICatalogHostSwitcher
             Log.Warning(stockEx, "Vorschaubilder auf Vorrat konnten nicht gestartet werden");
         }
 
+        // Serien erkennen (ADR-0078 Stufe 2): still im Hintergrund-Planer, Vorrang 3 der Datei-Spur, erster Durchgang verzögert
+        try
+        {
+            await _host.Services.GetRequiredService<Lumora.Imaging.Series.ISeriesIndexService>().StartAsync().ConfigureAwait(true);
+        }
+        catch (Exception seriesEx)
+        {
+            Log.Warning(seriesEx, "Serien-Erkennung konnte nicht gestartet werden");
+        }
+
         // Foto-Güte (ADR-0057): Schärfe, Belichtung und Bildwirkung im Hintergrund — Grundlage für Highlights der Storys
         _host.Services.GetRequiredService<Lumora.Services.Quality.IFileQualityIndexService>().Start();
         // Storys (ADR-0058): Erkennung im Hintergrund nach Scan, Aufnahmedatum-/Orts-Nachtrag und Gesichtern

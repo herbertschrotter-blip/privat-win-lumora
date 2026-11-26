@@ -7,7 +7,7 @@ namespace Lumora.Services.Albums;
 
 /// <summary>
 /// Verknüpfungen über das Entfernen einer Files-Zeile hinweg (ADR-0054, ADR-0012). Wer eine Files-Zeile löscht, nimmt
-/// per Fremdschlüssel-Kaskade auch ihre Album- und Ordner-Verknüpfungen (seit ADR-0058 auch manuelle Story-Einträge, seit ADR-0071 Fassungen, seit ADR-0078 zusammengefügte Ergebnisse) mit. Datei-Operationen (Papierkorb, aus der
+/// per Fremdschlüssel-Kaskade auch ihre Album- und Ordner-Verknüpfungen (seit ADR-0058 auch manuelle Story-Einträge, seit ADR-0071 Fassungen, seit ADR-0078 zusammengefügte Ergebnisse und von Hand gepflegte Serien-Fotos) mit. Datei-Operationen (Papierkorb, aus der
 /// Bibliothek heraus verschieben, Reste einer Ordner-Übernahme) sichern sie VORHER mit <see cref="CaptureAsync"/> in
 /// <c>FileLinkUndo</c> zur protokollierten <c>FileOperation</c> — mit Pfad, Größe und Änderungszeit der Datei.
 /// „Rückgängig“ (neue Files-Zeile) stellt sie über die Operation wieder her; kehrt die Datei sonst zurück (Windows
@@ -33,7 +33,11 @@ internal static class FileLinkUndoStore
         FROM PhotoVariants v JOIN Files f ON f.Id = v.FileId JOIN Folders d ON d.Id = f.FolderId WHERE v.FileId = $file
         UNION ALL
         SELECT $op, 5, v.FileId, v.CreatedAtUtc, d.Path || '\' || f.Name, f.Size, f.ModifiedAtUtc
-        FROM PhotoVariants v JOIN Files f ON f.Id = v.OriginalFileId JOIN Folders d ON d.Id = f.FolderId WHERE v.OriginalFileId = $file;
+        FROM PhotoVariants v JOIN Files f ON f.Id = v.OriginalFileId JOIN Folders d ON d.Id = f.FolderId WHERE v.OriginalFileId = $file
+        UNION ALL -- Serien (ADR-0078 Stufe 2): nur Handarbeit (hinzugefügt = 8, herausgenommen = 9, Ziel = Serie); erkannte rechnet die Erkennung neu
+        SELECT $op, CASE WHEN i.Origin = 1 THEN 8 ELSE 9 END, i.SeriesId, ps.ChangedAtUtc, d.Path || '\' || f.Name, f.Size, f.ModifiedAtUtc
+        FROM PhotoSeriesItems i JOIN PhotoSeries ps ON ps.Id = i.SeriesId JOIN Files f ON f.Id = i.FileId JOIN Folders d ON d.Id = f.FolderId
+        WHERE i.FileId = $file AND i.Origin <> 0;
         -- Zusammenfügen (ADR-0078): diese Datei als Ergebnis (6, Ziel = Quelle; in Positionsreihenfolge, die Id-Folge trägt die
         -- Position) bzw. als Quelle (7, Ziel = Ergebnis)
         INSERT INTO FileLinkUndo (FileOperationId, Kind, TargetId, AddedAtUtc, SourcePath, FileSize, FileModifiedAtUtc)
@@ -88,6 +92,26 @@ internal static class FileLinkUndoStore
         SELECT u.TargetId, $file, 'restored', u.AddedAtUtc, 0 FROM FileLinkUndo u
         WHERE u.FileOperationId = $op AND u.Kind = 5 AND u.TargetId <> $file
           AND EXISTS (SELECT 1 FROM Files v JOIN Files n ON n.LibraryId = v.LibraryId WHERE v.Id = u.TargetId AND n.Id = $file);
+        """;
+
+    // Serien (ADR-0078 Stufe 2): Handarbeit nur, wenn die Serie noch existiert und die Datei in ihrem Ordner liegt (eine Serie
+    // bleibt in einem Ordner); hinten angehängt — die nächste Erkennung des Ordners ordnet nach Zeit. Zähler gleich mitziehen.
+    private const string RestoreSeriesSql = """
+        INSERT OR IGNORE INTO PhotoSeriesItems (SeriesId, FileId, Position, Role, Origin)
+        SELECT u.TargetId, $file, COALESCE((SELECT MAX(x.Position) + 1 FROM PhotoSeriesItems x WHERE x.SeriesId = u.TargetId), 0), NULL,
+               CASE u.Kind WHEN 8 THEN 1 ELSE 2 END
+        FROM FileLinkUndo u
+        WHERE u.FileOperationId = $op AND u.Kind IN (8, 9)
+          AND EXISTS (SELECT 1 FROM PhotoSeries s JOIN Files f ON f.FolderId = s.FolderId AND f.LibraryId = s.LibraryId WHERE s.Id = u.TargetId AND f.Id = $file);
+        """;
+
+    // Titelbild wie in der Erkennung (SeriesCatalog.CoverSubquery): frühestes nicht herausgenommenes Foto nach Aufnahmezeit
+    private const string RestoreSeriesCountSql = """
+        UPDATE PhotoSeries SET
+            ItemCount = (SELECT COUNT(*) FROM PhotoSeriesItems i WHERE i.SeriesId = PhotoSeries.Id AND i.Origin <> 2),
+            CoverFileId = (SELECT i.FileId FROM PhotoSeriesItems i JOIN Files f ON f.Id = i.FileId WHERE i.SeriesId = PhotoSeries.Id AND i.Origin <> 2
+                           ORDER BY COALESCE(f.CapturedAt, f.ModifiedAtUtc), i.Position, i.FileId LIMIT 1)
+        WHERE Id IN (SELECT TargetId FROM FileLinkUndo WHERE FileOperationId = $op AND Kind IN (8, 9));
         """;
 
     // Album nur, wenn es noch existiert und zur Gruppe der Bibliothek der (neuen) Datei gehört (ADR-0048).
@@ -219,6 +243,18 @@ internal static class FileLinkUndoStore
         restored += Execute(connection, tx, RestoreStoriesSql, operationId, fileId); // ADR-0058
         restored += Execute(connection, tx, RestoreVariantsSql, operationId, fileId); // ADR-0071
         restored += Execute(connection, tx, RestoreMergesSql, operationId, fileId); // ADR-0078
+        restored += RestoreSeriesItems(connection, tx, operationId, fileId); // ADR-0078 Stufe 2
+        return restored;
+    }
+
+    private static int RestoreSeriesItems(SqliteConnection connection, SqliteTransaction? tx, int operationId, int fileId)
+    {
+        var restored = Execute(connection, tx, RestoreSeriesSql, operationId, fileId);
+        if (restored > 0)
+        {
+            Execute(connection, tx, RestoreSeriesCountSql, operationId, null);
+        }
+
         return restored;
     }
 

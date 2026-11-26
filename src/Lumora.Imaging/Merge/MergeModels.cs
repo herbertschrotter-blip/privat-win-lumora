@@ -119,12 +119,19 @@ public sealed record MergeOptions(
 /// <summary>Auftrag für eine Vorschau-Sitzung.</summary>
 /// <param name="FileIds">Angehakte Fotos (Reihenfolge egal — sortiert wird nach Aufnahmezeit).</param>
 /// <param name="AllowOnlineOnlyDownload">Benutzer hat „Herunterladen und fortfahren“ bestätigt (ADR-0078 Punkt 14).</param>
+/// <param name="Quiet">Ohne eigene Einträge in der Aktivitäts-Anzeige (Stapel: der Lauf ist EIN Vorgang, ADR-0078 Punkt 12).</param>
+/// <param name="Background">
+/// „Nebenbei“ (Stapel, Stufe 2): ohne Vorrang vor dem Hintergrund, halbe Kerne und niedrige Priorität für Vorschau und Speichern —
+/// Lightbox und Galerie bleiben flüssig.
+/// </param>
 public sealed record MergeRequest(
     IReadOnlyList<int> FileIds,
     MergeMethod Method = MergeMethod.Panorama,
     MergeOptions? Options = null,
     int? SeriesId = null,
-    bool AllowOnlineOnlyDownload = false);
+    bool AllowOnlineOnlyDownload = false,
+    bool Quiet = false,
+    bool Background = false);
 
 /// <summary>Ergebnis der Prüfung vor dem Speichern (Restfehler, Nahtgüte, Zuschnitthöhe) mit verständlichen Gründen.</summary>
 public sealed record MergeQuality(

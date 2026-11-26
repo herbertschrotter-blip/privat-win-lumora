@@ -59,6 +59,9 @@ public enum ActivityKind
 
     /// <summary>Zusammenfügen: Vorschau rechnen bzw. Ergebnis speichern (ADR-0078 Punkt 12).</summary>
     Merge = 18,
+
+    /// <summary>Serien erkennen im Hintergrund (ADR-0078 Punkt 4, Stufe 2) — nur solange es läuft, „Zuletzt fertig“ nur bei Fehlern.</summary>
+    Series = 19,
 }
 
 /// <summary>Zustand eines Vorgangs.</summary>

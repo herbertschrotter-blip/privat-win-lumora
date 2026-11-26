@@ -59,6 +59,33 @@ public sealed class BackgroundPlannerTests : IDisposable
     }
 
     [Fact]
+    public async Task Serien_haben_Vorrang_3_vor_Pruefsummen_4_und_Vorrat_5_und_geben_fuer_Wichtigere_ab()
+    {
+        // ADR-0078 Punkt 4 / Abnahme Nr. 8, ADR-0074 Nachtrag 0.5.52
+        var quality = await _planner.AcquireAsync(BackgroundJob.Quality, CancellationToken.None);
+        var stock = _planner.AcquireAsync(BackgroundJob.ThumbnailStock, CancellationToken.None);
+        var checksums = _planner.AcquireAsync(BackgroundJob.Checksums, CancellationToken.None);
+        var series = _planner.AcquireAsync(BackgroundJob.Series, CancellationToken.None);
+
+        _planner.UsesFileLane(BackgroundJob.Series).Should().BeTrue();
+        _planner.GetState(BackgroundJob.Series).Reason.Should().Be("wartet — zuerst Foto-Güte");
+        quality.Dispose();
+        series.IsCompleted.Should().BeTrue("Serien vor Prüfsummen und Vorrat, obwohl zuletzt angefragt");
+        checksums.IsCompleted.Should().BeFalse();
+        _planner.GetState(BackgroundJob.Checksums).Reason.Should().Be("wartet — zuerst Serien");
+        _planner.HasWaitingAhead(BackgroundJob.Series).Should().BeFalse("Prüfsummen und Vorrat stehen dahinter");
+
+        var dates = _planner.AcquireAsync(BackgroundJob.CaptureDates, CancellationToken.None);
+        _planner.HasWaitingAhead(BackgroundJob.Series).Should().BeTrue("das Aufnahmedatum wartet — die Erkennung gibt nach dem Ordner ab");
+        (await series).Dispose();
+        (await dates).Dispose();
+        checksums.IsCompleted.Should().BeTrue();
+        stock.IsCompleted.Should().BeFalse();
+        (await checksums).Dispose();
+        (await stock).Dispose();
+    }
+
+    [Fact]
     public async Task Gleicher_Vorrang_wechselt_sich_Stapel_um_Stapel_ab()
     {
         var dates = await _planner.AcquireAsync(BackgroundJob.CaptureDates, CancellationToken.None);

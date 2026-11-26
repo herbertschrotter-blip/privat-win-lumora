@@ -592,7 +592,7 @@ der Erkennung und dem Stapel (Stufe 2) bequem abarbeiten, und RAW, 16K und „Vo
 > Die Abnahme 2026-11-18 ergänzt diese Liste (Nr. 2, 3 und 9): Stufe 3 enthält zusätzlich die Wahl „Mit Hugin rechnen“ und die
 > eigene 16-bit-Entwicklung der DNG; danach folgt eine eigene Stufe 3b (360°-Rundum-Ansicht in der Lightbox); die
 > Einzelbild-Werkzeuge Geraderichten, Perspektive und Himmel kommen nach Stufe 6. Stufe 1 ist gebaut (0.5.46 Teil A, 0.5.47
-> Teil B).
+> Teil B), von Stufe 2 Teil A (0.5.52: Erkennung, Schema, Hintergrund, Dienste — Nachtrag 0.5.52).
 
 ### 20. Ausblick (nicht Teil dieses Vorhabens)
 
@@ -1195,3 +1195,149 @@ Szene driftet mit der alten Paar-Auswahl nicht (≤ 0,16° — saubere Treffer o
 Fall oben. Regeln der Prüfung (Fehlpaar, schwache Paare, Parallaxe bis ≈ 3 %) als reine Logik; `StraightCropTests`: die
 Entgeisterung macht kein gedecktes Pixel ungedeckt (gegen 0.5.49 rot: 7 071 Löcher). Dazu Texte (`MergeBuildingBlocksTests`) und
 das Fenster (`MergeUiTests`: Begründung in „Warum dieser Vorschlag“, Marke „nicht eingebunden“, Warnung).
+
+## Nachtrag 0.5.52 — Bau Stufe 2 Teil A (Claude; Erkennung, Schema, Hintergrund, Dienste für Teil B)
+
+Teil A baut alles außer der Oberfläche; Teil B (Galerie-Rahmen je Art, Chip und Flyout, Serien-Leiste, Ein-Klick, Menüs,
+Stapel-Dialog, Einstellungs-Seite, Rauchtest-Schritt) setzt auf die Schnittstellen unten (Nr. 14). Entscheidungen beim Bau, wo der
+Text oben offen war oder abweicht:
+
+1. **Ort.** `src/Lumora.Imaging/Series/`: `SeriesDetector` (Stufe A, rein), `SeriesClassifier` (Arten, Sicherheit, rein),
+   `DjiPanoramaFolderRule` und `PanoramaLayoutGuesser` (`PanoramaRules.cs`, rein), `SeriesReconciler` (rein),
+   `WorkerThumbnailOverlapProbe` (Stufe C über den Hilfsprozess), `SeriesCatalog` (rohe SQL), `SeriesIndexService` (Hintergrund),
+   `SeriesService` + `SeriesSql` (Abfragen und Aktionen), `SeriesBatchMerge` (Stapel), `SeriesSettingsStore` (`series.*`);
+   Registrierung `AddSeries()` in `AddImaging()`, Start in `App.xaml.cs` mit den übrigen Hintergrund-Diensten. Der Dateikopf-Leser
+   (`CaptureDetailsReader`) liegt in `Services/Metadata`, weil ihn der gemeinsame `FileMetadataProbe` nutzt; das ORB der Stufe C im
+   Hilfsprozess (`Lumora.Imaging.Worker/Series/OverlapJob.cs`, Nachricht `overlap`/`overlapped`, Protokoll-Version 2).
+2. **Stufe A wie gebaut.** Je Ordner und Kamera (EXIF „Hersteller Modell“ aus dem Katalog, nie XMP) nach Aufnahmezeit: DJI-Ordner
+   immer Kandidat, dann Intervalle, dann enge Läufe nach Punkt 4. Ergänzt bzw. abweichend:
+   - **DJI-Kamera:** Herberts Drohne meldet im EXIF „Hasselblad L1D-20c“, nicht „DJI“ (gemessen) — als Drohne gelten „DJI …“, die
+     Hasselblad-Kameras „Hasselblad L…“ und jede Datei mit gelesenem DJI-Gimbal; ohne bekannte Kamera (Platzhalter, noch nicht
+     gelesen) reicht der Ordnername, solange im Ordner keine andere Kamera bekannt ist.
+   - **Ohne Kamera keine Zeitläufe** (außer DJI-Ordnern): gemessen sonst Dutzende Bilder derselben Sekunde ohne EXIF als
+     „Serienbild“ (Bildschirmfotos, Messenger, Exporte). Was ohne Kamera zusammengehört, geht über die freie Auswahl.
+   - **Intervall** erst ab 2 s Abstand und **ohne Drift:** jede Aufnahme höchstens ±max(10 %, 1 s) neben der Geraden über den
+     Abschnitt — die Sekunden-Genauigkeit des Katalogs verlangt die Sekunde Spielraum, und ohne Drift-Prüfung galten Handserien mit
+     wechselnden Lücken (2–4 s) als Zeitraffer (gemessen: drei Handy-Schwenks).
+   - **RAW-Geschwister** eines JPEG zählen nicht doppelt; **breite Dateien** (≥ 2 : 1 bzw. ≥ 1,5 × die Median-Pixel der übrigen,
+     Letzteres nur gegen Nicht-RAW — bei DNG kennt der Katalog nur die Vorschau 960 × 640) sind keine Quelle, sondern Kandidat für
+     ein schon vorhandenes Ergebnis.
+   - **Kopien** derselben Drohnen-Aufnahme (gleiche Sekunde, Gimbal-Stellung und Belichtungszeit) zählen einmal (gemessen: ein
+     Ordner mit 42 = 21 Aufnahmen und 21 umbenannte Kopien).
+   - **Ordner-Signatur** zusätzlich zu Anzahl, größter FileId, jüngster Änderung und Erkenner-Version: Zahl und Summe der
+     Aufnahmezeiten, Zahl der bekannten Kameras und die Erkennungs-Einstellungen — sonst sähe die Erkennung die nach dem Einlesen
+     nachgetragenen Daten bzw. geänderte Regeln nicht. Der gespeicherte Stand trägt `|o{n}` (Kandidaten nicht lokal); solche Ordner
+     prüft der erste Lauf jeder Sitzung neu, `CloudFilesChangedMessage` (lokal geworden) erzwingt ihren Ordner sofort.
+3. **Stufe B.** `CaptureDetails` aus demselben Öffnen wie Datum, Orte und Genauigkeit (`FileMetadata.Capture`): EXIF-IFD
+   (Belichtung, Blende, ISO, Korrektur, `ExposureMode`, Brennweite KB, `SubjectDistance`, SubSec) und XMP — im JPEG aus dem eigenen
+   APP1-Segment, im DNG aus TIFF-Tag 700 (Attribut- und Element-Schreibweise). Nur Kandidaten, nur lokale Dateien: vorher die
+   Attribute (`CloudFiles`, Offline/RecallOnOpen/RecallOnDataAccess = nie öffnen), Wurzeln ohne Verbindung ohne Dateizugriff.
+   `FileCaptureDetails` gilt, solange `SourceModifiedAtUtc` = `Files.ModifiedAtUtc`; auch „nichts gefunden“ wird gespeichert, eine
+   gerade nicht lesbare Datei (gesperrt, Fehler) nicht — ein späterer Durchgang liest sie noch einmal.
+4. **Stufe C.** ORB (500 Merkmale) auf den 400-px-Vorschaubildern des Katalog-Caches, verkleinert auf 480 px, Verhältnistest 0,8,
+   Ähnlichkeitsabbildung B → A per RANSAC mit festem Startwert → Überlappung, Verschiebung (in Bildbreiten), Maßstab, Drehung. Fehlt
+   ein Vorschaubild, erzeugt es `CreateStockAsync` (nur lokal). Ein Hilfsprozess je Durchgang mit zwei Threads und niedriger
+   Priorität, kein schwerer Lauf (blockiert kein Zusammenfügen). Ohne Hilfsprozess (Paket unvollständig) arbeitet die Erkennung
+   ohne Stufe C weiter. Platzhalter bleiben ohne Stufe C, auch wenn ihr Shell-Vorschaubild im Cache liegt.
+5. **Arten wie gebaut** (Punkt 4): DJI + Gimbal 0,95 (Aufnahmeart aus Gier-/Neigungs-Spanne; **ergänzt:** Gier ≥ 300° ohne Nadir =
+   Kugel, wie das Fenster seit 0.5.50); DJI ohne Gimbal nach Bildzahl 0,8, andere Zahl „Automatisch“ 0,6 (kein Ein-Klick,
+   Abnahme Nr. 18); Panorama-Belichtungsreihe (Zyklus 3/5/7 gleicher Stellungen) 0,9. Aus der Hand: Überlappung 15–70 % und ≥ 70 %
+   der Paare mit Verschiebung ≥ 0,1 Bildbreite → Panorama 0,6–0,8 (nach Einheitlichkeit der Richtung), Aufnahmeart aus dem
+   Bildwinkel (Brennweite KB über die Diagonale 43,27 mm, Seitenverhältnis des Vorschaubilds) plus Summe der Verschiebungen;
+   Überlappung ≥ 85 % ohne Verschiebung → Serienbild 0,8 (Lücke ≤ 2 s, mit SubSec genau, sonst knapp eine Sekunde Spielraum; gleiche
+   Belichtung und Brennweite); Zoom (Maßstab ±10 %) bzw. geprüft ohne Überlappung → keine Serie; ohne Bildprüfung nur das sichere
+   Serienbild mit 0,6 (unter der Marken-Schwelle). Vorschlag Serienbild: ≥ 2 Gesichter je Foto → Gruppenfoto, ISO ≥ 800 →
+   Entrauschen, ≥ 5 Fotos über ≥ 10 s → Leute entfernen, sonst Entrauschen. Belichtungsreihe: alle `ExposureMode` 2 (0,9) oder
+   Stufen ≥ 0,7 EV (Helligkeit = log2 Zeit + log2 ISO/100 − 2 log2 Blende, sonst Korrektur; 0,8), 2–9 Fotos, Rollen „ev:+1.0“.
+   Fokusreihe: gleichsinnig wandernder Fokusabstand ≥ 20 % bei gleicher Belichtung (0,75). Intervall 0,8. Fotos nur in OneDrive
+   bzw. nicht erreichbar: Grund `online-only:n` bzw. `unreachable:n` und 0,1 weniger; DJI-Ordner bleiben mindestens 0,5 (immer
+   Kandidat). Gründe als Codes (`SeriesReasons`), nie Namen oder Pfade.
+6. **„Zusammengefügt“ abgeleitet (Abweichung):** ein Ergebnis mit dieser `SeriesId` **oder mindestens die Hälfte** der Fotos (statt
+   „alle Quellen“) als Quellen eines Ergebnisses — ein Panorama, das zwei Fotos nicht einbinden konnte, zählt sonst nicht (die
+   ausgelassenen stehen nicht in `MergedPhotoSources`). Gleiche Hälfte-Regel wie der Abgleich.
+7. **Vorhandene Ergebnisse** nur für Panoramen: Datei derselben Kamera derselben Bibliothek, Aufnahmezeit in [erstes − 2 s;
+   letztes + 2 s], noch kein Ergebnis, keine Fassung, keine Quelle einer Serie, breit nach Nr. 2 → `MergedPhotos` (Tools
+   „extern“, Rezept `{}`, Batch 0, Aufnahmeart des Vorschlags) mit allen Fotos der Serie als Quellen; mehrere je Serie möglich
+   (gemessen: 81 Dateien, meist mehrere Fassungen derselben Photoshop-Panoramen; danach gelten 54 Serien als zusammengefügt).
+   Pixel allein reichen nur, wenn die Maße kein Sensor-Format der Kamera sind (höchstens zwei andere Bilder derselben Kamera mit
+   genau diesen Maßen — eine hochauflösende Aufnahme in derselben Minute ist kein Ergebnis). Die Ergebnis-Marke und das
+   Einklappen der Quellen gelten damit auch für diese Dateien.
+8. **Abgleich und Zustand** wie Punkt 4: größte erkannte Serie zuerst, ein Foto gehört höchstens einer erkannten Serie; nicht mehr
+   erkannte Serien verschwinden, außer sie sind verworfen oder von Hand angepasst (hinzugefügt oder herausgenommen; dann bleiben ihre
+   noch im Ordner liegenden Fotos ohne die, die jetzt eine erkannte Serie trägt); Fotos, die den Ordner verlassen haben, fallen
+   heraus, „fehlt“-markierte zählen als im Ordner (ihre Handarbeit bleibt bis zur Rückkehr). „Zur Serie hinzufügen“ nur aus dem
+   Ordner der Serie (eine Serie bleibt in einem Ordner). Titelbild überall gleich: das früheste nicht herausgenommene Foto.
+9. **Hintergrund** (ADR-0074 Nachtrag 0.5.52): Vorrang 3, Abgabe nach jedem Ordner (`HasWaitingAhead`), zusätzlich Abgabestellen
+   mitten im Ordner alle 16 Dateiköpfe und vor jeder Bildprüfung (bei Vorrang des Benutzers warten, bei Pause Ordner abbrechen);
+   Dateiköpfe mit niedriger Thread-Priorität. Auslöser: Einlesen, Datei-Änderungen, Aufnahmedatum, Genauigkeit (Kamera), lokal
+   gewordene Platzhalter; erster Durchgang 45 s nach dem Start, Auslöser sammeln sich 3 s. Je Ordner eine Schreib-Transaktion
+   (Aufnahmeangaben, Serien, Fotos, vorhandene Ergebnisse, Stand); ein scheiternder Ordner wird beim nächsten Durchgang wiederholt.
+10. **Pflege bei Datei-Operationen:** Kaskaden (Datei → Fotos und Aufnahmeangaben, Ordner → Serien und Stand, Bibliothek → Serien);
+    Papierkorb sichert nur die Handarbeit (`FileLinkKind` 8 = hinzugefügt, 9 = herausgenommen, Ziel = Serie), die Rückkehr hängt
+    sie an, wenn die Serie noch besteht und die Datei in ihrem Ordner liegt; erkannte Fotos ordnet die nächste Erkennung zu. Der
+    Abzug von „Ordner in den Papierkorb“ (ADR-0065) trägt die Serien des Ordners mit (Rückgängig bringt sie mit Id und Zustand
+    zurück, die Fotos kommen mit den Datei-Abzügen). `CatalogRowSnapshot` nimmt `PhotoSeriesItems` und `FileCaptureDetails` als
+    Kaskaden-Kinder ohnehin mit. „Neu aufbauen“: `UserDataCarryOver.Series` trägt Serien mit Benutzerzustand (gesehen, verworfen,
+    Origin 1/2, Ziel einer Sicherung 8/9) samt aller ihrer Fotos über die Pfade mit, neue Ids hinter den alten; dazu
+    `MergedPhotos.SeriesId` und die Ziele der Sicherungen 8/9; erkannte Serien ohne Benutzerzustand rechnet die Erkennung neu.
+11. **Stapel** (`SeriesBatchMerge`, Abnahme Nr. 16): je Serie eine Vorschau-Sitzung mit dem Vorschlag (`MergeRequest.Quiet` = keine
+    eigenen Einträge, `Background` = ohne Vorrang, halbe Kerne), Prüfung wie immer, nicht bestanden → übersprungen mit Grund;
+    jedes Ergebnis ein eigener Batch, Serie vorher neu geprüft (zusammengefügt/verworfen → übersprungen); EIN Vorgang
+    „Zusammenfügen · i / n“ mit Pause, Abbrechen, „Ergebnisse zeigen“ und „Rückgängig“ für alle Batches. „Nebenbei“ wartet **vor**
+    jeder Serie, solange der Benutzer auf ein Rechnen wartet; ein laufendes Zusammenfügen unterbricht es nicht (offen). Bei einem
+    unerwarteten Fehler endet der Vorgang als Fehler — „Rückgängig“ für die schon gespeicherten bleibt. Grobe Dauer 3,5 s je Foto,
+    nebenbei doppelt.
+12. **Einstellungen** (`ISeriesSettingsStore`, je Katalog): `series.enabled` (an), `series.kinds` (leer = alle, `none` = keine), `series.burstGap`
+    (2 s), `series.panoramaGap` (15 s), `series.minPhotos` (3), `series.showDismissed` (aus), `series.collapseSources` (an,
+    Abnahme Nr. 13), `series.stackBackgroundFrom` (3). Erkennungs-Regeln stehen in der Ordner-Signatur — eine Änderung erkennt
+    neu, der Benutzerzustand bleibt.
+13. **Versteckte Bibliothek:** Serien, Aufnahmeangaben und Stand im Katalog des Containers; der Hilfsprozess der Bildprüfung
+    arbeitet im Temp-Ordner des Katalogs, liest nur dessen Vorschaubild-Cache und schreibt nichts (Test: nichts im Temp-Ordner
+    des Benutzers); das Protokoll nennt nur Zahlen und Ordner-Ids.
+14. **Schnittstellen für Teil B:**
+    - `ISeriesService`: `GetMarksAsync(fileIds)` → `SeriesMark` je Datei (Art, Aufnahmeart, Zahl, Titelbild, Zustand,
+      zusammengefügt, `IsOffered` ≥ 0,7 und nicht verworfen — Rahmenfarbe, Tooltip „Panorama · 26 Fotos“); `ListAsync(SeriesQuery)`
+      (Bereich Bibliothek/Ordner mit Unterordnern, Arten, Zustand Neu | Offen | Alle | Zusammengefügt | Verworfene, Mindest-Sicherheit)
+      → `SeriesSummary` (Art, Vorschlag, Sicherheit, Zahl, Zeitspanne, Kamera, Gründe, Titelbild, Signatur, Zustand, Ergebnisse,
+      `OnlineOnlyCount`, `CanQuickMerge`); `GetAsync`, `GetItemsAsync` (auch herausgenommene für „Serie anpassen“),
+      `GetSameSeriesAsync` („Suchen ▸ Gleiche Serie“), `GetOverviewAsync` (Flyout: je Art, Panoramen je Aufnahmeart, neu/offen/
+      zusammengefügt/verworfen, Ordner nicht lokal, Stand der Erkennung), `CountNewAsync` (Chip), `GetCollapsedSourcesAsync`
+      (Quellen einklappen, Ergebnis im Bereich), `MarkSeenAsync`, `DismissAsync`, `RestoreAsync`, `ExcludeItemsAsync`,
+      `AddItemsAsync`, `CreateMergeRequestAsync(seriesId, background)` (Ein-Klick → `IMergeService.OpenPreviewSession`),
+      `Load/SaveSettingsAsync`, `RedetectAsync` („Serien neu erkennen“).
+    - `SeriesSql`: `Merged`, `Offered`, `MemberOf`, `CollapsedSource`, `IsCover`, `SubfolderPrefix` — dieselben Regeln als
+      SQL-Bausteine für `GalleryPageSource.Series.cs` (Filter, „eine Kachel je Serie“, Einklappen in der Seitenabfrage).
+    - `ISeriesBatchMerge`: `PlanAsync` (Gruppen, Fotos, OneDrive, Dauer, Vorschlag „nebenbei“), `RunAsync(SeriesBatchRequest)`
+      (Aufnahmeart je Serie umstellbar, OneDrive laden ja/nein), `Pause`/`Resume`, `IsRunning`.
+    - `ISeriesIndexService` (`Status`, `RequestPass`, `RunPassAsync` → `SeriesPassReport`), Nachrichten `SeriesChangedMessage`
+      (Detected | State | Items | ExistingResult) und `SeriesIndexStatusMessage`; `ActivityKind.Series`.
+15. **Abnahme-Messung** (nur lesend: Kopie von Herberts Katalog außerhalb des Repos, eigener Arbeitsordner, Fotos nur gelesen, wenn
+    lokal; Werkbank und Bericht in `werkzeuge\runs\stufe2-erkennung`, keine Namen). Der Katalog enthält 13 387 Fotos in 230 Ordnern,
+    darunter **38** DJI-Ordner (alle DNG, alle lokal); die übrigen der 110 Ordner aus dem Kontext stehen nicht in diesem Katalog:
+
+    | Aufnahmeart | Soll (110 Ordner) | Ist (38 Ordner dieses Katalogs) | Sicherheit |
+    |---|---|---|---|
+    | Kugel 360° (26 Bilder) | 48 | 15 / 15 | 0,95 (Gimbal) |
+    | Zylinder (21 Bilder) | 43 | 15 / 15 | 0,95 |
+    | Perspektive (9 Bilder) | 6 | 1 / 1 | 0,95 |
+    | Vertikal (3 Bilder) | 3 | 3 / 3 | 0,95 |
+    | andere Bildzahl → nach Gimbal | 10 | 4 / 4: 22 → Zylinder (eine breite DNG ohne Gimbal ist das Drohnen-Panorama), 4 → Vertikal (2×), 42 → Zylinder (21 Kopien) | 0,95 |
+
+    Ohne Platzhalter im Katalog (0 von 13 387) war „kein Platzhalter angefasst“ nur über die Attribute messbar: vor und nach dem Lauf
+    an allen 13 387 Fotos unverändert; das Nie-Öffnen belegt der Test mit Offline-Attribut. Laufzeit (Herberts PC, Release, eigener
+    Prozess wie in Lumora, ohne Vorschaubild-Erzeugung): erster Lauf (kalter Datei-Cache, vor den Abgabestellen im Ordner)
+    85,5 s, mit dem Endstand 38,1 s für alle 13 387 Fotos (CPU 12,4 s, Spitze 130 MB, Hilfsprozess 74 MB), 5 713 Dateiköpfe,
+    4 174 Bildpaare; mit nachgestelltem Vorrang (alle 2 s für 0,8 s „Lightbox“) 54,4 s; längste Strecke ohne Rückfrage beim
+    Planer 0,7–0,8 s (frühere Läufe bis 1,0 s); zweiter Lauf 0 Ordner. Erkannt: 97 Panoramen (92 angeboten, darunter der
+    Zwei-Reihen-Schwenk aus 0.5.50 als Kugel 360°), 215 Serienbilder, 7 Belichtungsreihen; 81 schon vorhandene Ergebnisse
+    zugeordnet, 54 Serien gelten als zusammengefügt.
+16. **Tests:** `SeriesRulesTests` (Stufe A, DJI-Muster mit/ohne Gimbal, Platzhalter, Kopien, Panorama-Belichtungsreihe, Handserie
+    Schwenk/Stand/Zoom, Belichtungsreihe, Abgleich, Signatur, Kreisbogen), `SeriesIndexServiceTests` (echter Katalog: DJI mit Gimbal
+    als DNG und ohne als JPEG, Platzhalter nie geöffnet, Ordnergrenze, vorhandenes Ergebnis, inkrementell, Zustand über „neu
+    erkennen“, Abfragen und Aktionen für Teil B, Vorrang im Planer), `ImageCheckTests` (ORB im echten Hilfsprozess, auch versteckt),
+    `SeriesBatchMergeTests` (Stapel mit echtem Zusammenfügen, Rückgängig); in `Lumora.Tests`: `CaptureDetailsReaderTests`,
+    `SeriesCatalogTests` (Kaskaden, Papierkorb/Rückkehr 8/9, Ordner-Papierkorb mit Rückgängig, „Neu aufbauen“), Planer-Vorrang,
+    `SeriesActivityTests`.
+17. **Offen:** die Oberfläche (Teil B); eine falsch zugeordnete eigene Ergebnis-Datei lässt sich noch nicht lösen; der Stapel
+    „nebenbei“ unterbricht ein laufendes Zusammenfügen nicht; Stufe C misst nur Nachbarpaare (ein Schwenk mit Rückweg zählt doppelt —
+    das Fenster rechnet ohnehin aus der echten Ausrichtung); Mockup 28 bleibt bis Teil B unverändert.

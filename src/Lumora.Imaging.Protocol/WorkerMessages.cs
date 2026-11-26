@@ -15,7 +15,9 @@ namespace Lumora.Imaging.Protocol;
 [JsonDerivedType(typeof(ThreadsRequest), "threads")]
 [JsonDerivedType(typeof(QuitRequest), "quit")]
 [JsonDerivedType(typeof(DebugRequest), "debug")]
+[JsonDerivedType(typeof(OverlapRequest), "overlap")]
 [JsonDerivedType(typeof(ReadyMessage), "ready")]
+[JsonDerivedType(typeof(OverlapResult), "overlapped")]
 [JsonDerivedType(typeof(ProgressMessage), "progress")]
 [JsonDerivedType(typeof(EstimateResult), "estimated")]
 [JsonDerivedType(typeof(ComposeResult), "composed")]
@@ -132,7 +134,68 @@ public sealed record DebugRequest : WorkerMessage
     public required string Action { get; init; }
 }
 
+/// <summary>
+/// Bildprüfung der Serien-Erkennung (ADR-0078 Punkt 4, Stufe C): ORB-Abgleich je Bildpaar auf Vorschaubildern (≈ 400 px aus dem
+/// Cache des Katalogs, nie die Originale) — Überlappung und Bewegung (Schwenk, Stand, Zoom). Leicht: kein schwerer Lauf.
+/// </summary>
+public sealed record OverlapRequest : WorkerMessage
+{
+    public required IReadOnlyList<OverlapPair> Pairs { get; init; }
+
+    /// <summary>Merkmale je Bild (ORB).</summary>
+    public int MaxFeatures { get; init; } = 500;
+
+    /// <summary>Lange Kante, auf die die Vorschaubilder vor dem Abgleich verkleinert werden.</summary>
+    public int WorkEdge { get; init; } = 480;
+
+    /// <summary>Fester Startwert für RANSAC — gleiche Eingabe, gleiches Ergebnis.</summary>
+    public int Seed { get; init; } = 4_211;
+}
+
+/// <summary>Ein Bildpaar (A vor B in der Aufnahmefolge).</summary>
+public sealed record OverlapPair
+{
+    public required string PathA { get; init; }
+
+    public required string PathB { get; init; }
+}
+
 // ------------------------------------------------------------------ Antworten (Hilfsprozess → Lumora)
+
+/// <summary>Ergebnis von <see cref="OverlapRequest"/> in derselben Reihenfolge wie die Paare.</summary>
+public sealed record OverlapResult : WorkerMessage
+{
+    public required IReadOnlyList<OverlapMeasurement> Pairs { get; init; }
+}
+
+/// <summary>
+/// Abgleich eines Paars: <see cref="Matched"/> = genug stimmige Treffer für eine Ähnlichkeitsabbildung B → A. Verschiebung in
+/// Bruchteilen der Breite bzw. Höhe von A (positiv = B liegt rechts bzw. unten), Maßstab, Drehung in Grad, Überlappung als Anteil
+/// der Fläche von A, dazu die Maße von A nach dem Verkleinern (Hoch- oder Querformat).
+/// </summary>
+public sealed record OverlapMeasurement
+{
+    public bool Matched { get; init; }
+
+    /// <summary>Datei nicht lesbar (fehlt, kein Bild).</summary>
+    public bool Unreadable { get; init; }
+
+    public int Inliers { get; init; }
+
+    public double Overlap { get; init; }
+
+    public double Dx { get; init; }
+
+    public double Dy { get; init; }
+
+    public double Scale { get; init; } = 1;
+
+    public double Rotation { get; init; }
+
+    public int WidthA { get; init; }
+
+    public int HeightA { get; init; }
+}
 
 /// <summary>Erste Zeile nach dem Start: Protokoll- und OpenCV-Version.</summary>
 public sealed record ReadyMessage : WorkerMessage

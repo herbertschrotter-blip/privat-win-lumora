@@ -55,6 +55,10 @@ public sealed class LibraryContext : DbContext
     public DbSet<MergedPhoto> MergedPhotos => Set<MergedPhoto>(); // Zusammenfügen: Ergebnisse (ADR-0078)
     public DbSet<MergedPhotoSource> MergedPhotoSources => Set<MergedPhotoSource>();
     public DbSet<MergedPhotoUndo> MergedPhotoUndo => Set<MergedPhotoUndo>(); // gesicherte Ergebnis-Zeile entfernter Ergebnisse
+    public DbSet<PhotoSeries> PhotoSeries => Set<PhotoSeries>(); // Serien (ADR-0078 Stufe 2)
+    public DbSet<PhotoSeriesItem> PhotoSeriesItems => Set<PhotoSeriesItem>();
+    public DbSet<FileCaptureDetails> FileCaptureDetails => Set<FileCaptureDetails>(); // Aufnahmeangaben für die Serien-Erkennung
+    public DbSet<SeriesFolderScan> SeriesFolderScans => Set<SeriesFolderScan>(); // Stand der Erkennung je Ordner
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

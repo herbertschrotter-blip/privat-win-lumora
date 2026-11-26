@@ -194,6 +194,7 @@ public sealed partial class ActivityItemViewModel : ObservableObject
         ActivityKind.ModelDownload => SymbolRegular.ArrowDownload24, // ADR-0070
         ActivityKind.Enhance => SymbolRegular.Wand24, // ADR-0071
         ActivityKind.Merge => SymbolRegular.ImageMultiple24, // ADR-0078 (Knopf „Öffnen“ baut Stufe 1 Teil B)
+        ActivityKind.Series => SymbolRegular.Stack24, // ADR-0078 Stufe 2: Serien erkennen
         _ => SymbolRegular.ArrowSync16, // Einlesen, Ordnerüberwachung
     };
 

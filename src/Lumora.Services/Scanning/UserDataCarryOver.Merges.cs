@@ -4,7 +4,8 @@ namespace Lumora.Services.Scanning;
 /// Zusammengefügte Ergebnisse über „Neu aufbauen“ (ADR-0078 Punkt 11). <c>MergedPhotos</c> hängt am Ergebnis, die Quellen-Zeilen
 /// an Ergebnis und Quelle — alle löscht die Kaskade mit den alten Files-Zeilen. Beides wird in TEMP-Tabellen geparkt und über die
 /// Zuordnung alt → neu (Pfade) neu geschrieben. Fehlt das neue Ergebnis, fällt alles weg; fehlt eine Quelle, nur ihre Zeile
-/// (<c>SourceCount</c> bleibt). Die Serie (Stufe 2) wird neu erkannt, deshalb ohne <c>SeriesId</c>.
+/// (<c>SourceCount</c> bleibt). Die Serie (Stufe 2) wird neu erkannt, deshalb zunächst ohne <c>SeriesId</c>; für mitgetragene Serien
+/// (gesehen, verworfen, angepasst) setzt <c>UserDataCarryOver.Series</c> sie danach auf die neue Serien-Id.
 /// <para>
 /// Dazu gesicherte Datei-Verknüpfungen entfernter Dateien, deren Ziel eine FileId dieser Bibliothek ist (<c>FileLinkUndo</c>
 /// Arten 4–7: Fassung/Original, Ergebnis/Quelle): das Ziel wird mitgetragen und auf die neue FileId umgeschrieben; ohne

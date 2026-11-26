@@ -2,8 +2,12 @@ using System.Collections.Concurrent;
 
 namespace Lumora.Services.Metadata;
 
-/// <summary>Was ein Lesedurchgang aus dem Dateikopf holt: Aufnahmedatum, Koordinate und GPS-Angaben (ohne Dateiname/XMP).</summary>
-public sealed record FileMetadata(CaptureDateValue? MediaDate, GeoReading? MediaGps, GpsExifDetails? GpsDetails)
+/// <summary>
+/// Was ein Lesedurchgang aus dem Dateikopf holt: Aufnahmedatum, Koordinate und GPS-Angaben (ohne Dateiname/XMP-Begleitdatei),
+/// seit ADR-0078 Stufe 2 auch die Aufnahmeangaben der Serien-Erkennung (<see cref="Capture"/>: Belichtung, Brennweite,
+/// DJI-Gimbal aus dem eingebetteten XMP).
+/// </summary>
+public sealed record FileMetadata(CaptureDateValue? MediaDate, GeoReading? MediaGps, GpsExifDetails? GpsDetails, CaptureDetails? Capture = null)
 {
     public static FileMetadata Empty { get; } = new(null, null, null);
 }
@@ -19,8 +23,8 @@ public interface IFileMetadataProbe
 }
 
 /// <summary>
-/// Standard-Umsetzung: eine geöffnete Datei, drei Leser (<see cref="MediaDateReader"/>, <see cref="MediaGpsReader"/>,
-/// <see cref="ExifGpsDetailsReader"/>). Merkt sich höchstens <see cref="Capacity"/> Dateien, gültig solange Größe und
+/// Standard-Umsetzung: eine geöffnete Datei, vier Leser (<see cref="MediaDateReader"/>, <see cref="MediaGpsReader"/>,
+/// <see cref="ExifGpsDetailsReader"/>, <see cref="CaptureDetailsReader"/> — Letzterer seit ADR-0078 für die Serien-Erkennung). Merkt sich höchstens <see cref="Capacity"/> Dateien, gültig solange Größe und
 /// Änderungszeit gleich sind (eine kurze Abfrage statt eines erneuten Lesens).
 /// </summary>
 public sealed class FileMetadataProbe : IFileMetadataProbe
@@ -69,7 +73,9 @@ public sealed class FileMetadataProbe : IFileMetadataProbe
             var gps = MediaGpsReader.Read(stream);
             stream.Position = 0;
             var details = ExifGpsDetailsReader.Read(stream);
-            return new FileMetadata(date, gps, details);
+            stream.Position = 0;
+            var capture = CaptureDetailsReader.Read(stream); // Serien-Erkennung (ADR-0078 Stufe B): wenige weitere Verzeichnis-Lesungen
+            return new FileMetadata(date, gps, details, capture);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {

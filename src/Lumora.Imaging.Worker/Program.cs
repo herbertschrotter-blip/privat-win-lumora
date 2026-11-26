@@ -141,6 +141,7 @@ internal static class Program
                         EstimateRequest e => jobs.Estimate(e, Progress, ct),
                         ComposeRequest c => jobs.Compose(c, Progress, ct),
                         RenderRequest r => jobs.Render(r, Progress, ct),
+                        OverlapRequest o => Series.OverlapJob.Run(o, Progress, ct), // Serien-Erkennung, Stufe C (0.5.52)
                         DebugRequest { Action: "hang" } => Hang(),
                         DebugRequest { Action: "native-threads" } n => new ReadyMessage { Id = n.Id, ProtocolVersion = WorkerProtocol.Version, OpenCvVersion = Cv2.GetVersionString() ?? string.Empty, Threads = WorkerThreads.Native },
                         DebugRequest d => new ReadyMessage { Id = d.Id, ProtocolVersion = WorkerProtocol.Version, OpenCvVersion = Cv2.GetVersionString() ?? string.Empty, Threads = WorkerThreads.Count },

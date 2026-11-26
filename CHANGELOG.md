@@ -3,6 +3,53 @@
 Alle nennenswerten Änderungen an Lumora (bis 0.2.48 „PhotoViewer V3“). Format: `[Version] — Datum`, oberster Eintrag = aktuelle Version
 (Versionsquelle für das Commit-Profil in `CLAUDE.md`).
 
+## [0.5.52] — 2026-11-26
+
+### Imaging — Serien Stufe 2 Teil A: Erkennung, Schema, Hintergrund (ADR-0078 Nachtrag 0.5.52)
+- **Serien still erkennen** (`Lumora.Imaging.Series`): neue Aufgabe „Serien“ im Hintergrund-Planer mit Vorrang 3 der Datei-Spur
+  (Prüfsummen jetzt 4, Vorschaubilder auf Vorrat 5). Je Ordner mit geänderter Signatur: Stufe A aus dem Katalog (enge Zeitläufe
+  je Kamera, Intervalle ohne Drift, DJI-Panorama-Ordner `100_0001` auch mit der Hasselblad-Kamera der Drohne, RAW-Geschwister
+  einmal, breite Dateien sind keine Quelle), Stufe B nur für Kandidaten und nur lokal (Belichtung, Blende, ISO, Korrektur,
+  `ExposureMode`, Brennweite KB, Fokusabstand, SubSec und DJI-Gimbal aus dem XMP — im selben Öffnen wie Datum und Orte),
+  Stufe C nur für Handserien ohne Gimbal (ORB auf 400-px-Vorschaubildern im Hilfsprozess, nie die Originale). Arten:
+  Panorama (Aufnahmeart aus den Gimbal-Winkeln, ohne Gimbal nach Bildzahl 26/21/9/3, aus der Hand aus Bildwinkel und Schwenk),
+  Belichtungsreihe, Serienbild (Vorschlag Entrauschen/Leute entfernen/Gruppenfoto), Fokusreihe, Intervall,
+  Panorama-Belichtungsreihe. Keine Serie über einen Ordner hinaus; Kopien derselben Drohnen-Aufnahme zählen einmal.
+- **OneDrive-Platzhalter werden nie geöffnet:** sie zählen nur mit ihren Katalogdaten (Grund „n nur in OneDrive“, Sicherheit
+  0,1 weniger); sobald sie lokal sind, holt ein späterer Lauf sie nach. Dateien unter nicht erreichbaren Wurzeln ebenso.
+- **Schon vorhandene Ergebnisse** (breite Datei derselben Kamera mit Aufnahmezeit in der Serie, auch in anderen Ordnern —
+  etwa Photoshop-Panoramen) werden als Ergebnis „extern“ verknüpft; die Serie gilt dann als zusammengefügt (abgeleitet, nie
+  gespeichert).
+- **Benutzerzustand bleibt:** gesehen, „Keine Serie“, von Hand hinzugefügte und herausgenommene Fotos überstehen jede neue
+  Erkennung (Abgleich ab 50 % gemeinsamer Fotos), Papierkorb und Rückkehr einer Datei (`FileLinkUndo` 8/9), „Ordner in den
+  Papierkorb“ mit Rückgängig und „Neu aufbauen“ (`UserDataCarryOver.Series`, samt Serie der Ergebnisse).
+- **Schonend:** nach jedem Ordner, alle 16 Dateiköpfe und vor jeder Bildprüfung fragt die Erkennung den Planer; bei Vorrang für
+  Lightbox/Galerie wartet sie, bei Pause gibt sie die Spur ab. Gemessen an einer Kopie des eigenen Katalogs (13 387 Fotos):
+  längste Strecke ohne Rückfrage 0,7–1,0 s, Erstlauf 38–86 s, zweiter Lauf 0 Ordner.
+- **Schema:** Migration `AddPhotoSeries` (nur CREATE TABLE/INDEX): `PhotoSeries`, `PhotoSeriesItems`, `FileCaptureDetails`,
+  `SeriesFolderScans`. Neue Werte `BackgroundJob.Series`, `ActivityKind.Series = 19`, `FileLinkKind` 8/9, Protokoll des
+  Hilfsprozesses Version 2 (Bildprüfung).
+- **Für Teil B:** `ISeriesService` (Rahmen je Kachel, Serien-Leiste, Flyout-Zahlen, „Gleiche Serie“, Quellen einklappen,
+  gesehen/verworfen/wieder herstellen, anpassen, Ein-Klick-Auftrag), `SeriesSql` (Bausteine für die Galerie-Abfrage),
+  `ISeriesBatchMerge` (Stapel: ein Batch je Ergebnis, ohne Einzelvorschau, Prüfung läuft, „nebenbei“ ohne Vorrang, ein Vorgang
+  mit Rückgängig für alle), `ISeriesSettingsStore` (`series.*`), `SeriesChangedMessage`, `SeriesIndexStatusMessage`;
+  `MergeRequest.Quiet`/`Background`.
+- **Abnahme-Messung** an einer Kopie von Herberts Katalog: alle 38 DJI-Ordner dieses Katalogs erkannt (15 Kugel, 15 Zylinder,
+  1 Perspektive, 3 Vertikal, 4 nach den Gimbal-Winkeln), kein Platzhalter im Katalog, keine Attribut-Änderung an 13 387 Fotos.
+  Die übrigen der 110 Ordner aus dem ADR stehen nicht in diesem Katalog.
+- **Tests:** Regeln (Stufe A, Arten, Aufnahmeart, Abgleich), Erkennung gegen einen echten Katalog (DJI mit/ohne Gimbal,
+  Platzhalter nie geöffnet, Ordnergrenze, vorhandenes Ergebnis, inkrementell, Zustand über „neu erkennen“, Vorrang im Planer),
+  Bildprüfung im echten Hilfsprozess (auch versteckte Sitzung), Stapel mit echtem Zusammenfügen und Rückgängig, Dateikopf-Leser,
+  Kaskaden, Papierkorb/Rückkehr, Ordner-Papierkorb, „Neu aufbauen“, Planer-Vorrang, Aktivitäts-Eintrag.
+
+### Offen
+- Teil B: Galerie-Rahmen je Art, Chip und Flyout, Serien-Leiste, Ein-Klick, Menüs, Stapel-Dialog, Einstellungs-Seite,
+  Rauchtest-Schritt; die Oberfläche fehlt noch ganz.
+- Eine falsch zugeordnete „eigene“ Ergebnis-Datei lässt sich noch nicht lösen (kommt mit der Oberfläche).
+- Der Stapel „nebenbei“ weicht erst vor der nächsten Serie einer Vorschau mit Vorrang; ein laufendes Zusammenfügen läuft zu Ende.
+- Die Stufe C sieht nur Nachbarpaare; ein Handy-Schwenk mit Rückweg (zweite Reihe) zählt den Schwenk doppelt (Vorschlag eher
+  Kugel als Zylinder — das Fenster rechnet ohnehin aus der echten Ausrichtung).
+
 ## [0.5.51] — 2026-11-26
 
 ### Docs — GitHub-Repo umbenannt

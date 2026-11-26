@@ -58,7 +58,8 @@ internal sealed class MergePreviewSession : IMergePreviewSession
         Request = request;
         Options = request.Options ?? new MergeOptions();
         _workDir = Path.Combine(owner.Host.WorkRoot, Guid.NewGuid().ToString("N"));
-        _hold = new ForegroundHold(owner.Foreground, ForegroundNeed.Cpu, "Zusammenfügen");
+        // „Nebenbei“ (Stapel, Stufe 2): kein Vorrang vor dem Hintergrund
+        _hold = new ForegroundHold(request.Background ? null : owner.Foreground, ForegroundNeed.Cpu, "Zusammenfügen");
         _disposal = new Lazy<Task>(DisposeCoreAsync, LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
@@ -163,7 +164,7 @@ internal sealed class MergePreviewSession : IMergePreviewSession
 
     private async Task<MergePreview> RunPreviewAsync(MergeOptions options, bool estimate, CancellationToken token, bool allowRetry = true)
     {
-        var activity = _owner.Activities?.Start(new ActivityStartInfo(
+        var activity = Request.Quiet ? null : _owner.Activities?.Start(new ActivityStartInfo(
             Lumora.Services.Activity.ActivityKind.Merge,
             "Zusammenfügen – Vorschau",
             string.Create(CultureInfo.GetCultureInfo("de-DE"), $"{_specs.Count:N0} Fotos"),
@@ -186,7 +187,7 @@ internal sealed class MergePreviewSession : IMergePreviewSession
                     if (stitch is null || !stitch.IsAlive)
                     {
                         await DisposeStitchAsync().ConfigureAwait(false);
-                        stitch = await _owner.Stitcher.OpenSessionAsync(Environment.ProcessorCount, token).ConfigureAwait(false);
+                        stitch = await _owner.Stitcher.OpenSessionAsync(Request.Background ? BackgroundCpu.MaxThreads : Environment.ProcessorCount, token).ConfigureAwait(false);
                         _stitch = stitch;
                         if (Volatile.Read(ref _disposed) != 0)
                         {
@@ -431,7 +432,7 @@ internal sealed class MergePreviewSession : IMergePreviewSession
         using var linked = Begin(ct);
         var token = linked.Token;
         var methodName = MergeTexts.Method(Request.Method);
-        var activity = _owner.Activities?.Start(new ActivityStartInfo(
+        var activity = Request.Quiet ? null : _owner.Activities?.Start(new ActivityStartInfo(
             Lumora.Services.Activity.ActivityKind.Merge,
             methodName + " zusammenfügen",
             string.Create(CultureInfo.GetCultureInfo("de-DE"), $"{_specs.Count:N0} Fotos"),
@@ -441,7 +442,7 @@ internal sealed class MergePreviewSession : IMergePreviewSession
         var resultPath = Path.Combine(_workDir, $"result-{Guid.NewGuid():N}.jpg");
         lock (_ctsLock)
         {
-            _saveClaim = _owner.Foreground?.Begin(ForegroundNeed.Cpu, "Zusammenfügen");
+            _saveClaim = Request.Background ? null : _owner.Foreground?.Begin(ForegroundNeed.Cpu, "Zusammenfügen");
         }
 
         try

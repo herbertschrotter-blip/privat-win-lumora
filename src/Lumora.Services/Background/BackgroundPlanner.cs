@@ -18,11 +18,17 @@ public enum BackgroundJob
     Motifs,
     Stories,
 
-    /// <summary>SHA-256 aller Fotos und Videos im Leerlauf (App-Verbindung, Wiederfinden) — Vorrang 3 der Datei-Spur.</summary>
+    /// <summary>SHA-256 aller Fotos und Videos im Leerlauf (App-Verbindung, Wiederfinden) — Vorrang 4 der Datei-Spur (seit 0.5.52, vorher 3).</summary>
     Checksums,
 
-    /// <summary>Vorschaubilder auf Vorrat für alle lokalen Fotos und Videos (0.5.40) — niedrigster Vorrang der Datei-Spur, nach den Prüfsummen.</summary>
+    /// <summary>Vorschaubilder auf Vorrat für alle lokalen Fotos und Videos (0.5.40) — niedrigster Vorrang der Datei-Spur (5), nach den Prüfsummen.</summary>
     ThumbnailStock,
+
+    /// <summary>
+    /// Serien erkennen (ADR-0078 Stufe 2, 0.5.52) — Vorrang 3 der Datei-Spur, vor Prüfsummen und Vorrat: liest nur Dateiköpfe der
+    /// Kandidaten und gibt die Spur nach jedem Ordner ab, sobald eine wichtigere Dateiaufgabe wartet.
+    /// </summary>
+    Series,
 }
 
 /// <summary>Warum eine Aufgabe gerade nicht arbeitet.</summary>
@@ -59,8 +65,8 @@ public sealed record BackgroundJobStateMessage(BackgroundJobState State);
 /// <summary>
 /// Hintergrund-Planer (ADR-0074): statt dass alle Dienste gleichzeitig dieselben Dateien lesen, vergibt er
 /// <b>eine Datei-Spur</b> nach Vorrang — erst die Metadaten (Aufnahmedatum, Orte, Genauigkeit; abwechselnd Stapel um Stapel
-/// über dieselben Dateien), dann Doppelte, dann Foto-Güte, dann die Prüfsummen aller Dateien (Leerlauf), zuletzt die Vorschaubilder
-/// auf Vorrat (0.5.40). Gesichter, Motive und Storys brauchen die Spur nicht (Grafikkarte
+/// über dieselben Dateien), dann Doppelte, dann Foto-Güte, dann die Serien (0.5.52, nur Dateiköpfe), dann die Prüfsummen aller
+/// Dateien (Leerlauf), zuletzt die Vorschaubilder auf Vorrat (0.5.40). Gesichter, Motive und Storys brauchen die Spur nicht (Grafikkarte
 /// bzw. Katalog), halten aber wie alle beim Einlesen, beim Katalog-Umzug und bei Pause an. Seit 0.5.12 hat Arbeit, auf die
 /// der Benutzer wartet, Vorrang (<see cref="IForegroundWork"/>): braucht sie die Grafikkarte, warten Gesichter und Motive;
 /// braucht sie den Prozessor, warten alle.
@@ -116,8 +122,9 @@ public sealed class BackgroundPlanner : IBackgroundPlanner, IDisposable
         [BackgroundJob.GeoAccuracy] = 0,
         [BackgroundJob.Duplicates] = 1,
         [BackgroundJob.Quality] = 2,
-        [BackgroundJob.Checksums] = 3,
-        [BackgroundJob.ThumbnailStock] = 4, // 0.5.40: Vorschaubilder auf Vorrat, nur wenn alle anderen nichts lesen wollen
+        [BackgroundJob.Series] = 3, // 0.5.52 (ADR-0078 Stufe 2): nur Dateiköpfe der Kandidaten — vor den ganzen Dateien
+        [BackgroundJob.Checksums] = 4,
+        [BackgroundJob.ThumbnailStock] = 5, // 0.5.40: Vorschaubilder auf Vorrat, nur wenn alle anderen nichts lesen wollen
     };
 
     private readonly IScanGate? _scanGate;
@@ -501,6 +508,7 @@ public static class JobNames
         BackgroundJob.Stories => "Storys",
         BackgroundJob.Checksums => "Prüfsummen",
         BackgroundJob.ThumbnailStock => "Vorschaubilder auf Vorrat",
+        BackgroundJob.Series => "Serien",
         _ => job.ToString(),
     };
 }

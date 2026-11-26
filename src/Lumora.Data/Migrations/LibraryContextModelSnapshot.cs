@@ -462,6 +462,58 @@ namespace Lumora.Data.Migrations
                     b.ToTable("FaceScans", (string)null);
                 });
 
+            modelBuilder.Entity("Lumora.Domain.Entities.FileCaptureDetails", b =>
+                {
+                    b.Property<int>("FileId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double?>("ExposureBias")
+                        .HasColumnType("REAL");
+
+                    b.Property<int?>("ExposureMode")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double?>("ExposureTime")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("FNumber")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("FlightYaw")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("FocalLength35")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("FocusDistance")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("GimbalPitch")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("GimbalRoll")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("GimbalYaw")
+                        .HasColumnType("REAL");
+
+                    b.Property<int?>("Iso")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("ReadAtUtc")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("SourceModifiedAtUtc")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("SubSecMs")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("FileId");
+
+                    b.ToTable("FileCaptureDetails", (string)null);
+                });
+
             modelBuilder.Entity("Lumora.Domain.Entities.FileCategoryValue", b =>
                 {
                     b.Property<int>("FileId")
@@ -1417,6 +1469,98 @@ namespace Lumora.Data.Migrations
                     b.ToTable("PersonRelations", (string)null);
                 });
 
+            modelBuilder.Entity("Lumora.Domain.Entities.PhotoSeries", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("ChangedAtUtc")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("Confidence")
+                        .HasColumnType("REAL");
+
+                    b.Property<int?>("CoverFileId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("DetectedAtUtc")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("DetectorVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("FirstCapturedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("FolderId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ItemCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("LastCapturedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("LibraryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ReasonsJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Signature")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("State")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("SuggestedMethod")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("SuggestedProjection")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FolderId")
+                        .HasDatabaseName("IX_PhotoSeries_Folder");
+
+                    b.HasIndex("LibraryId", "State", "FirstCapturedAt")
+                        .HasDatabaseName("IX_PhotoSeries_Library_State_First");
+
+                    b.ToTable("PhotoSeries", (string)null);
+                });
+
+            modelBuilder.Entity("Lumora.Domain.Entities.PhotoSeriesItem", b =>
+                {
+                    b.Property<int>("SeriesId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("FileId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Origin")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Role")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("SeriesId", "FileId");
+
+                    b.HasIndex("FileId")
+                        .HasDatabaseName("IX_PhotoSeriesItems_File");
+
+                    b.ToTable("PhotoSeriesItems", (string)null);
+                });
+
             modelBuilder.Entity("Lumora.Domain.Entities.PhotoVariant", b =>
                 {
                     b.Property<int>("FileId")
@@ -1441,6 +1585,26 @@ namespace Lumora.Data.Migrations
                         .HasDatabaseName("IX_PhotoVariants_Original");
 
                     b.ToTable("PhotoVariants", (string)null);
+                });
+
+            modelBuilder.Entity("Lumora.Domain.Entities.SeriesFolderScan", b =>
+                {
+                    b.Property<int>("FolderId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("DetectorVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("ScannedAtUtc")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Signature")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("FolderId");
+
+                    b.ToTable("SeriesFolderScans", (string)null);
                 });
 
             modelBuilder.Entity("Lumora.Domain.Entities.Setting", b =>
@@ -1767,6 +1931,15 @@ namespace Lumora.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Lumora.Domain.Entities.FileCaptureDetails", b =>
+                {
+                    b.HasOne("Lumora.Domain.Entities.MediaFile", null)
+                        .WithOne()
+                        .HasForeignKey("Lumora.Domain.Entities.FileCaptureDetails", "FileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Lumora.Domain.Entities.FileCategoryValue", b =>
                 {
                     b.HasOne("Lumora.Domain.Entities.Category", null)
@@ -1937,6 +2110,36 @@ namespace Lumora.Data.Migrations
                         .OnDelete(DeleteBehavior.SetNull);
                 });
 
+            modelBuilder.Entity("Lumora.Domain.Entities.PhotoSeries", b =>
+                {
+                    b.HasOne("Lumora.Domain.Entities.Folder", null)
+                        .WithMany()
+                        .HasForeignKey("FolderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Lumora.Domain.Entities.Library", null)
+                        .WithMany()
+                        .HasForeignKey("LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Lumora.Domain.Entities.PhotoSeriesItem", b =>
+                {
+                    b.HasOne("Lumora.Domain.Entities.MediaFile", null)
+                        .WithMany()
+                        .HasForeignKey("FileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Lumora.Domain.Entities.PhotoSeries", null)
+                        .WithMany()
+                        .HasForeignKey("SeriesId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Lumora.Domain.Entities.PhotoVariant", b =>
                 {
                     b.HasOne("Lumora.Domain.Entities.MediaFile", null)
@@ -1948,6 +2151,15 @@ namespace Lumora.Data.Migrations
                     b.HasOne("Lumora.Domain.Entities.MediaFile", null)
                         .WithMany()
                         .HasForeignKey("OriginalFileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Lumora.Domain.Entities.SeriesFolderScan", b =>
+                {
+                    b.HasOne("Lumora.Domain.Entities.Folder", null)
+                        .WithOne()
+                        .HasForeignKey("Lumora.Domain.Entities.SeriesFolderScan", "FolderId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

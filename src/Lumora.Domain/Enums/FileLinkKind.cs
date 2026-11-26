@@ -27,4 +27,10 @@ public enum FileLinkKind
 
     /// <summary>Die Datei war Quelle eines zusammengefügten Ergebnisses (ADR-0078); TargetId = FileId des Ergebnisses.</summary>
     MergeSourceOf = 7,
+
+    /// <summary>Von Hand zu einer Serie hinzugefügt (ADR-0078 Stufe 2, <c>PhotoSeriesItems.Origin</c> = 1); TargetId = SeriesId.</summary>
+    SeriesAdded = 8,
+
+    /// <summary>Von Hand aus einer Serie herausgenommen (<c>PhotoSeriesItems.Origin</c> = 2); TargetId = SeriesId.</summary>
+    SeriesExcluded = 9,
 }

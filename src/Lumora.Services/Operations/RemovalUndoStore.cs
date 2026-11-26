@@ -41,6 +41,7 @@ internal static class RemovalUndoStore
         var ids = folderIds.Select(i => (long)i).ToList();
         var folders = CatalogRowSnapshot.ReadRows(connection, tx, "Folders", "Id", ids);
         var links = CatalogRowSnapshot.ReadRows(connection, tx, "FolderLinks", "FolderId", ids);
+        var series = CatalogRowSnapshot.ReadRows(connection, tx, "PhotoSeries", "FolderId", ids); // ADR-0078 Stufe 2: Benutzerzustand der Serien
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
         {
@@ -54,6 +55,13 @@ internal static class RemovalUndoStore
             writer.WriteEndArray();
             writer.WriteStartArray("links");
             foreach (var row in links)
+            {
+                CatalogRowSnapshot.WriteRow(writer, row);
+            }
+
+            writer.WriteEndArray();
+            writer.WriteStartArray("series");
+            foreach (var row in series)
             {
                 CatalogRowSnapshot.WriteRow(writer, row);
             }
@@ -95,11 +103,12 @@ internal static class RemovalUndoStore
 
     /// <summary>
     /// Folders-Zeilen mit ihren alten Ids zurückschreiben (Eltern vor Kindern); Zeilen, deren Id oder Pfad inzwischen belegt
-    /// ist, werden übersprungen. Liefert die Zahl geschriebener Zeilen.
+    /// ist, werden übersprungen. Danach die Serien dieser Ordner (ADR-0078 Stufe 2) — vor den Dateien, deren Abzüge die
+    /// Serien-Fotos tragen. Liefert die Zahl geschriebener Ordner-Zeilen.
     /// </summary>
     public static int RestoreFolders(SqliteConnection connection, SqliteTransaction tx, string json)
     {
-        var (folders, _) = Parse(json);
+        var (folders, _, series) = Parse(json);
         var restored = 0;
         foreach (var row in folders.OrderBy(r => (r["Path"] as string ?? string.Empty).Length))
         {
@@ -109,13 +118,18 @@ internal static class RemovalUndoStore
             }
         }
 
+        foreach (var row in series)
+        {
+            CatalogRowSnapshot.TryInsert(connection, tx, "PhotoSeries", row);
+        }
+
         return restored;
     }
 
     /// <summary>Verknüpfungen fremder Dateien in die zurückgeholten Ordner (nach den Dateien); Konflikte und fehlende Bezüge werden übersprungen.</summary>
     public static int RestoreFolderLinks(SqliteConnection connection, SqliteTransaction tx, string json)
     {
-        var (_, links) = Parse(json);
+        var (_, links, _) = Parse(json);
         return links.Count(row => CatalogRowSnapshot.TryInsert(connection, tx, "FolderLinks", row));
     }
 
@@ -147,12 +161,13 @@ internal static class RemovalUndoStore
         cmd.ExecuteNonQuery();
     }
 
-    private static (List<IReadOnlyDictionary<string, object?>> Folders, List<IReadOnlyDictionary<string, object?>> Links) Parse(string json)
+    private static (List<IReadOnlyDictionary<string, object?>> Folders, List<IReadOnlyDictionary<string, object?>> Links, List<IReadOnlyDictionary<string, object?>> Series) Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         return (
             root.GetProperty("folders").EnumerateArray().Select(CatalogRowSnapshot.ReadRow).ToList(),
-            root.GetProperty("links").EnumerateArray().Select(CatalogRowSnapshot.ReadRow).ToList());
+            root.GetProperty("links").EnumerateArray().Select(CatalogRowSnapshot.ReadRow).ToList(),
+            root.TryGetProperty("series", out var series) ? series.EnumerateArray().Select(CatalogRowSnapshot.ReadRow).ToList() : []); // Abzüge vor 0.5.52 ohne Serien
     }
 }
