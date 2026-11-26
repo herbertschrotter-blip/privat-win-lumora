@@ -1,0 +1,154 @@
+<UserControl x:Class="Lumora.SeriesUi.SeriesFilterDropDown"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:gc="clr-namespace:Lumora.Gallery.Controls"
+             xmlns:local="clr-namespace:Lumora.SeriesUi"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance local:GallerySeriesViewModel, IsDesignTimeCreatable=False}"
+             x:Name="Root"
+             Focusable="False">
+    <!--
+        Chip „Serien · 12 neu ▾“ in der Zeile „Inhalt“ neben „Doppelte“ (ADR-0078 Punkt 9, Mockup 28 Ansicht 2; Teil B 0.5.53). Flyout:
+        Arten mit Zahl und Legende (Farbe + Strichart des Rahmens, Abnahme Nr. 20), Panoramen je Aufnahmeart, Zustand Neu | Offen | Alle |
+        Zusammengefügt | Verworfene, „Eine Kachel je Serie“, Stand der Erkennung (OneDrive-Ordner nur mit Katalogdaten), Stapel „Alle n
+        sichtbaren zusammenfügen…“. DataContext = GallerySeriesViewModel.
+    -->
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../Gallery/Controls/GalleryFilterStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <Grid>
+        <ToggleButton x:Name="Toggle"
+                      Style="{StaticResource GalleryFilterChip}"
+                      AutomationProperties.AutomationId="GallerySeriesFilterButton"
+                      AutomationProperties.Name="{Binding ChipText}"
+                      ToolTip="Erkannte Serien: Panoramen, Belichtungsreihen, Serienbilder … — farbiger Rahmen je Art"
+                      gc:FilterChip.IsActive="{Binding IsChipActive}"
+                      IsChecked="{Binding IsOpen, ElementName=FilterPopup, Mode=TwoWay}">
+            <StackPanel Orientation="Horizontal">
+                <ui:SymbolIcon Symbol="Stack24" FontSize="13" Margin="0,0,6,0" />
+                <TextBlock Text="Serien" VerticalAlignment="Center" />
+                <Border Margin="6,0,0,0" Padding="5,0" CornerRadius="7" VerticalAlignment="Center"
+                        Background="{DynamicResource AccentFillColorDefaultBrush}"
+                        Visibility="{Binding HasNew, Converter={StaticResource BoolToVis}}">
+                    <TextBlock FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}">
+                        <Run Text="{Binding NewCount, Mode=OneWay, StringFormat=N0}" /><Run Text=" neu" />
+                    </TextBlock>
+                </Border>
+                <ui:SymbolIcon Symbol="ChevronDown24" FontSize="10" Margin="6,0,0,0" />
+            </StackPanel>
+        </ToggleButton>
+
+        <Popup x:Name="FilterPopup"
+               PlacementTarget="{Binding ElementName=Toggle}"
+               Placement="Bottom"
+               StaysOpen="False"
+               AllowsTransparency="True"
+               PopupAnimation="Fade"
+               Opened="OnPopupOpened">
+            <Border Style="{StaticResource GalleryFlyoutBorder}" Width="500" AutomationProperties.AutomationId="GallerySeriesFlyout">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,4" LastChildFill="True">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding DetectionText}" Style="{StaticResource GalleryFlyoutHint}" VerticalAlignment="Center"
+                                   AutomationProperties.AutomationId="GallerySeriesDetection" />
+                        <TextBlock Text="SERIEN" Style="{StaticResource GalleryFlyoutHeading}" />
+                    </DockPanel>
+
+                    <TextBlock Text="Arten · Rahmen in der Galerie" Style="{StaticResource GalleryFlyoutHint}" Margin="0,2,0,4" />
+                    <ItemsControl ItemsSource="{Binding KindEntries}" Focusable="False" AutomationProperties.Name="Arten">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type local:SeriesKindEntry}">
+                                <Grid x:Name="Row" Margin="0,1">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox IsChecked="{Binding IsChecked}" MinWidth="0" AutomationProperties.Name="{Binding Name}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <local:SeriesLegendSwatch Frame="{Binding Frame}" Margin="0,0,6,0" />
+                                            <ui:SymbolIcon Symbol="{Binding Symbol}" FontSize="13" Margin="0,0,5,0" />
+                                            <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </CheckBox>
+                                    <TextBlock Grid.Column="1" Text="{Binding LegendText}" Margin="8,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                               Style="{StaticResource GalleryFlyoutHint}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Count, StringFormat=N0}" VerticalAlignment="Center" FontWeight="SemiBold" Margin="8,0,2,0" />
+                                </Grid>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsZero}" Value="True">
+                                        <Setter TargetName="Row" Property="Opacity" Value="0.55" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <!-- Panoramen je Aufnahmeart (48 Kugel, 43 Zylinder …) -->
+                    <ItemsControl ItemsSource="{Binding ProjectionEntries}" Focusable="False" Margin="28,2,0,0">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type local:SeriesProjectionEntry}">
+                                <TextBlock Margin="0,0,12,2" Style="{StaticResource GalleryFlyoutHint}">
+                                    <Run Text="{Binding Count, Mode=OneWay, StringFormat=N0}" FontWeight="SemiBold" /><Run Text=" " /><Run Text="{Binding Name, Mode=OneWay}" />
+                                </TextBlock>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="Gedämpfter Rahmen = schon zusammengefügt. Art und Zahl stehen im Tooltip jeder Kachel." Style="{StaticResource GalleryFlyoutHint}"
+                               TextWrapping="Wrap" Margin="0,4,0,0" />
+
+                    <Border Style="{StaticResource GalleryFlyoutDivider}" />
+                    <TextBlock Text="Zustand" Style="{StaticResource GalleryFlyoutHint}" Margin="0,0,0,4" />
+                    <ItemsControl ItemsSource="{Binding StateOptions}" Focusable="False" AutomationProperties.Name="Zustand">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type local:SeriesStateOption}">
+                                <ToggleButton Style="{StaticResource GalleryFilterChip}" Margin="0,0,6,6" Height="28"
+                                              Content="{Binding Label}" IsChecked="{Binding IsSelected, Mode=OneWay}"
+                                              gc:FilterChip.IsActive="{Binding IsSelected}"
+                                              AutomationProperties.Name="{Binding Label}"
+                                              Command="{Binding DataContext.SelectStateCommand, ElementName=Root}" CommandParameter="{Binding}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <ui:ToggleSwitch Margin="0,4,0,0" Content="Eine Kachel je Serie" IsChecked="{Binding OneTilePerSeries}"
+                                     AutomationProperties.AutomationId="GallerySeriesOneTile" />
+
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0" Visibility="{Binding HasNotLocal, Converter={StaticResource BoolToVis}}">
+                        <ui:SymbolIcon Symbol="Cloud24" FontSize="13" Margin="0,0,6,0" VerticalAlignment="Top" />
+                        <TextBlock Text="{Binding NotLocalText}" Style="{StaticResource GalleryFlyoutHint}" TextWrapping="Wrap" MaxWidth="440" />
+                    </StackPanel>
+
+                    <Border Style="{StaticResource GalleryFlyoutDivider}" />
+                    <ui:Button HorizontalAlignment="Stretch" Content="{Binding BatchText}" Icon="{ui:SymbolIcon ImageMultiple24}"
+                               Command="{Binding StartVisibleBatchCommand}" Click="OnCloseClick"
+                               AutomationProperties.AutomationId="GallerySeriesBatch"
+                               ToolTip="Stapel: alle sichtbaren Serien mit sicherem Vorschlag nacheinander — ohne Einzelvorschau, mit Rückgängig für alle" />
+                    <DockPanel Margin="0,8,0,0" LastChildFill="False">
+                        <ui:Button DockPanel.Dock="Right" Content="Fertig" Appearance="Primary" Click="OnCloseClick" />
+                        <ui:Button DockPanel.Dock="Right" Content="Serien zeigen" Margin="0,0,6,0" Command="{Binding ActivateCommand}"
+                                   AutomationProperties.AutomationId="GallerySeriesShow"
+                                   Visibility="{Binding IsInactive, Converter={StaticResource BoolToVis}}" />
+                        <ui:Button DockPanel.Dock="Right" Content="Filter aufheben" Margin="0,0,6,0" Command="{Binding ClearFilterCommand}" Click="OnCloseClick"
+                                   Visibility="{Binding IsChipActive, Converter={StaticResource BoolToVis}}" />
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+        </Popup>
+    </Grid>
+</UserControl>

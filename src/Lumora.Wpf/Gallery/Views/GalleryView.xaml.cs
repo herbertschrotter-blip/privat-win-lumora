@@ -188,7 +188,10 @@ public partial class GalleryView : UserControl
         }
 
         e.Handled = true;
-        _viewModel.OpenInLightboxCommand.Execute(item);
+        if (!_viewModel.TryOpenSeriesTile(item)) // Titelkachel „eine Kachel je Serie“ zeigt ihre Serie (ADR-0078 Abnahme Nr. 14)
+        {
+            _viewModel.OpenInLightboxCommand.Execute(item);
+        }
     }
 
     /// <summary>Enter öffnet die Lightbox für den fokussierten (sonst den ersten ausgewählten) Eintrag.</summary>
@@ -208,7 +211,10 @@ public partial class GalleryView : UserControl
         }
 
         e.Handled = true;
-        _viewModel.OpenInLightboxCommand.Execute(item);
+        if (!_viewModel.TryOpenSeriesTile(item)) // Titelkachel: Enter zeigt die Serie (ADR-0078 Abnahme Nr. 14)
+        {
+            _viewModel.OpenInLightboxCommand.Execute(item);
+        }
     }
 
     /// <summary>Strg+Mausrad im Kachel-Grid: Vorschaugröße eine Stufe größer bzw. kleiner (statt zu scrollen).</summary>

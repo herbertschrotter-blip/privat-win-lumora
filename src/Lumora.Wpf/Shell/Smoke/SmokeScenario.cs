@@ -181,6 +181,7 @@ internal sealed partial class SmokeScenario
         InitModelPackagesSmoke(services); // Schritt „Modelle & Daten“ (ADR-0070, SmokeScenario.ModelPackages.cs)
         InitEnhanceSmoke(services); // Schritt „Foto verbessern“ (ADR-0071, SmokeScenario.Enhance.cs)
         InitMergeSmoke(services); // Schritt „Zusammenfügen“ (ADR-0078 Stufe 1, SmokeScenario.Merge.cs)
+        InitSeriesSmoke(services); // Schritt „Serien“ (ADR-0078 Stufe 2 Teil B, SmokeScenario.Series.cs)
         InitPhotoMenuSmoke(services); // Titelbild, Rechtsklick-Menü, Ordnerleiste, Fotos nach außen (ADR-0068, SmokeScenario.PhotoMenu.cs)
         InitUsageSmoke(services); // Schritt „Nutzungs-Signale“ (ADR-0072, SmokeScenario.Usage.cs)
         InitThumbnailStockSmoke(services); // Schritt „Vorschaubilder auf Vorrat“ (0.5.40, SmokeScenario.ThumbnailStock.cs)
@@ -284,6 +285,7 @@ internal sealed partial class SmokeScenario
         await StepAsync("Zusammenfügen: drei überlappende, zur Laufzeit gezeichnete Fotos eingelesen, Rechtsklick „3 Fotos zusammenfügen…“ und Aktionsleiste, Fenster mit Vorschau vom Rechen-Prozess, Regler „Farbe kräftiger“ tont nur neu, gespeichert (Fertig-Ansicht, Quellen unverändert, Katalog-Verknüpfung), Ergebnis-Marke, Lightbox-Zeile und Info-Abschnitt, Einstellungen › Zusammenfügen, Rückgängig räumt Datei und Verknüpfungen weg (hell/dunkel)", MergeAsync).ConfigureAwait(true); // ADR-0078
         await StepAsync("Vorschaubilder auf Vorrat: Schalter in Speicher & Wartung, aus → kein Durchgang, Vorschaubilder der Testbibliothek entfernt, an (Settings-Tabelle) → im Hintergrund wieder erstellt (gleiche Cache-Datei, Status, nur im Cache), aus", ThumbnailStockAsync).ConfigureAwait(true); // 0.5.40
         await StepAsync("OneDrive-Platzhalter (simuliert): eingelesen, nie „fehlt“, Wolken-Marke, Rechtsklick „Immer behalten“, Vorschaubild über den Shell-Weg statt aus dem Original (Datei bleibt nur online), Lightbox mit Hinweis „Wird von OneDrive geladen …“ und danach dem Bild, aufgeräumt", CloudPlaceholderAsync).ConfigureAwait(true); // ADR-0077
+        await StepAsync("Serien: synthetische Serie (Ordner 100_0001, 3 gezeichnete Fotos) erkannt, Chip und Flyout mit Zahlen, eine Kachel je Serie, Serie zeigen mit Serien-Leiste und Rahmen (hell/dunkel), Rechtsklick und Suchen ▸ Gleiche Serie, Ein-Klick öffnet das Fenster mit der Serie, Anpassen, Keine Serie + wieder, Stapel-Dialog, Einstellungen › Serien, aufgeräumt", SeriesAsync).ConfigureAwait(true); // ADR-0078 Stufe 2 Teil B
         await StepAsync("Versteckte Bibliothek: anlegen (_hidden simuliert), Fotos im eigenen Katalog im Container, Zusperren nach Untätigkeit + Aushängen (Fake), falsches Kennwort, wieder öffnen, normale Bibliothek unverändert, keine Spuren im AppData, Sicherheits-Check (Fake-Leser, hell/dunkel, im normalen Modus kein Reiter)", HiddenLibraryAsync).ConfigureAwait(true); // ADR-0049
         // Nach dem Katalogwechsel ist die normale Sitzung neu aufgebaut — die restlichen Schritte laufen mit deren Diensten
         await RunAfterHiddenLibraryAsync(async s =>

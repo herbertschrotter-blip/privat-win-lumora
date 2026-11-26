@@ -108,7 +108,9 @@ public sealed class SeriesBatchMergeTests : IAsyncLifetime
         var batch = new SeriesBatchMerge(series, merge, settings, _ops, _activities, _foreground);
         var plan = await batch.PlanAsync([seriesId, 999_999]);
         plan.Series.Should().Be(1);
-        plan.Groups.Should().ContainSingle().Which.Should().Be(new SeriesBatchGroup(MergeMethod.Panorama, PanoramaProjection.Cylindrical, 1));
+        var group = plan.Groups.Should().ContainSingle().Subject;
+        (group.Method, group.Projection, group.Count).Should().Be((MergeMethod.Panorama, PanoramaProjection.Cylindrical, 1));
+        group.Ids.Should().Equal([seriesId], "die Gruppe kennt ihre Serien (Aufnahmeart je Gruppe umstellen, 0.5.53)");
         plan.Photos.Should().Be(5);
         plan.SuggestBackground.Should().BeFalse("erst ab 3 Serien nebenbei");
         var priority = false;

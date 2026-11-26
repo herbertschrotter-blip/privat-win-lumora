@@ -66,6 +66,9 @@ public sealed record GalleryFilterState(
     /// <summary>Tour einer verbundenen App (ADR-0073 Stufe 7, Mockup 24, Zeile „Inhalt“); null = keine.</summary>
     public GalleryTourFilter? Tour { get; init; }
 
+    /// <summary>Serien bzw. eine geöffnete Serie (ADR-0078 Punkt 9, Teil B 0.5.53, Zeile „Inhalt“); null = keiner.</summary>
+    public GallerySeriesFilter? Series { get; init; }
+
     /// <summary>Mindest-Bewertung auf 0–5 begrenzt.</summary>
     public int EffectiveMinRating => Math.Clamp(MinRating, 0, MaxRating);
 
@@ -79,7 +82,8 @@ public sealed record GalleryFilterState(
            + (Geo is { IsActive: true } ? 1 : 0)
            + (Duplicates is not null ? 1 : 0)
            + (LovedOnly ? 1 : 0)
-           + (Tour is not null ? 1 : 0);
+           + (Tour is not null ? 1 : 0)
+           + (Series is not null ? 1 : 0); // ADR-0078 Teil B
 
     public bool IsActive => ActiveCount > 0;
 
@@ -90,5 +94,6 @@ public sealed record GalleryFilterState(
            + (Geo is { IsActive: true } g ? $" Karte={g.FileIds?.Count.ToString() ?? "Ausschnitt"}" : string.Empty)
            + (Duplicates is not null ? " Doppelte" : string.Empty)
            + (LovedOnly ? " Lieblinge" : string.Empty)
-           + (Tour is { } t ? $" Tour={t.FileIds.Count}" : string.Empty);
+           + (Tour is { } t ? $" Tour={t.FileIds.Count}" : string.Empty)
+           + (Series is { } s ? " " + s : string.Empty);
 }

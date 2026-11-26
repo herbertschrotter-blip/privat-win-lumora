@@ -16,7 +16,9 @@ public static class MergeUiServiceCollectionExtensions
         services.TryAddSingleton<IMergeThumbnailLoader, MergeThumbnailLoader>();
         services.TryAddSingleton<MergeGalleryActions>();
         services.TryAddSingleton(sp => new MergeSessionGuard(sp.GetRequiredService<IMergeService>(), sp.GetService<Lumora.Shell.IDialogService>()));
-        services.TryAddSingleton(sp => new MergeSettingsViewModel(sp.GetRequiredService<IMergeService>(), sp.GetService<Microsoft.Extensions.Logging.ILogger<MergeSettingsViewModel>>()));
+        // Teil „Serien erkennen“ kommt aus AddSeriesUi() (App.xaml.cs), aufgelöst erst beim ersten Zugriff
+        services.TryAddSingleton(sp => new MergeSettingsViewModel(sp.GetRequiredService<IMergeService>(), sp.GetService<Microsoft.Extensions.Logging.ILogger<MergeSettingsViewModel>>(),
+            sp.GetService<Lumora.SeriesUi.SeriesSettingsViewModel>()));
         return services;
     }
 }

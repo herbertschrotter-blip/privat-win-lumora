@@ -153,7 +153,9 @@ public sealed partial class GalleryViewModel : ObservableObject
         Lumora.Services.Places.Tracks.IAppTourReader? tours = null,
         Lumora.AppConnect.AppConnectRuntime? appConnect = null,
         Lumora.Services.Cloud.ICloudFileService? cloudFiles = null,
-        Lumora.Merge.MergeGalleryActions? merge = null)
+        Lumora.Merge.MergeGalleryActions? merge = null,
+        Lumora.Imaging.Series.ISeriesService? series = null,
+        Lumora.SeriesUi.SeriesBatchStarter? seriesBatch = null)
     {
         InitTours(tours, appConnect, navigation); // Filter „Tour“ (ADR-0073 Stufe 7, Mockup 24, GalleryViewModel.Tours.cs)
         _rotation = rotation; // Rückgängig für „Drehen“ (ADR-0068, GalleryViewModel.Rotation.cs)
@@ -192,6 +194,7 @@ public sealed partial class GalleryViewModel : ObservableObject
         InitEnhance(enhance); // Foto verbessern: Marke „2 Fassungen“, beste Fassung, Stapel (GalleryViewModel.Enhance.cs, ADR-0071)
         InitCloud(cloudFiles); // OneDrive: Wolken-Marke, Platzhalter nur sichtbar anfordern, Behalten/Freigeben (GalleryViewModel.Cloud.cs, ADR-0077)
         InitMerge(merge); // Zusammenfügen: Menü, Aktionsleiste, Ergebnis-Marke (GalleryViewModel.Merge.cs, ADR-0078)
+        InitSeries(series, seriesBatch); // Serien: Rahmen, Chip, Serien-Leiste, Stapel (GalleryViewModel.Series.cs, ADR-0078 Teil B)
     }
 
     // ---- Gebundene Daten ---------------------------------------------------------------------
@@ -447,6 +450,7 @@ public sealed partial class GalleryViewModel : ObservableObject
 
         await LoadPersonsAsync(); // Personen-Filter mit Zählern der Bibliothek (0.2.38)
         await LoadMotifsAsync(); // Motiv-Filter mit Zählern des Bereichs (ADR-0052)
+        await LoadSeriesAsync(); // Serien: Einstellungen und Zähler der Bibliothek (ADR-0078 Teil B)
         if (reloadTerms)
         {
             // Tags und Kategorien gehören der Gruppe der Bibliothek (ADR-0048); Häkchen bleiben nur für vorhandene (ADR-0055)
@@ -921,6 +925,7 @@ public sealed partial class GalleryViewModel : ObservableObject
         FireAndForget(() => ApplyFolderLinkMarksAsync(query, rows.Select(r => r.Id).ToList(), ct)); // Verknüpft (ADR-0054)
         FireAndForget(() => ApplyVariantMarksAsync(rows.Select(r => r.Id).ToList(), ct)); // Fassungen (ADR-0071)
         FireAndForget(() => ApplyMergeMarksAsync(rows.Select(r => r.Id).ToList(), ct)); // Ergebnis-Marke „aus n Fotos“ (ADR-0078)
+        FireAndForget(() => ApplySeriesMarksAsync(rows.Select(r => r.Id).ToList(), ct)); // Serien-Rahmen je Art (ADR-0078 Teil B)
 
         SetLoadStatus($"{TotalCount:N0} Treffer · Seite {DisplayPageIndex} von {PageCount:N0} · {LastPageLoadMs:N1} ms");
         _logger.LogInformation(
@@ -992,10 +997,10 @@ public sealed partial class GalleryViewModel : ObservableObject
     private GalleryQuery BuildQuery()
     {
         var term = string.IsNullOrWhiteSpace(SearchTerm) ? null : SearchTerm.Trim();
-        return WithVariants(WithAlbums(WithMotifs(new GalleryQuery(_libraryId, FilterState, term, FolderId, IncludeSubfolders, SelectedSort.Sort, SelectedTagIds(), TagFilterMode, SelectedCategoryFilters(), SelectedSort.Category, SelectedPersonFilter())
+        return WithSeries(WithVariants(WithAlbums(WithMotifs(new GalleryQuery(_libraryId, FilterState, term, FolderId, IncludeSubfolders, SelectedSort.Sort, SelectedTagIds(), TagFilterMode, SelectedCategoryFilters(), SelectedSort.Category, SelectedPersonFilter())
         {
             LibraryIds = ScopeLibraryIdsForQuery, // ADR-0048: null = nur die aktive Bibliothek
-        }))); // Motive (ADR-0052), Album/Verknüpfungen (ADR-0054), beste Fassung (ADR-0071)
+        })))); // Motive (ADR-0052), Album/Verknüpfungen (ADR-0054), beste Fassung (ADR-0071), Quellen einklappen (ADR-0078 Teil B)
     }
 
     /// <summary>

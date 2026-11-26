@@ -45,6 +45,7 @@ public sealed record SeriesQuery(
 /// Serien-Zugehörigkeit einer Datei für Galerie, Liste und Ordner-Zeilen (Abnahme Nr. 20: farbiger Rahmen je Art; Tooltip
 /// „Panorama · 26 Fotos“). <see cref="IsOffered"/>: Rahmen, Filter und Ein-Klick (Sicherheit ≥ 0,7, nicht verworfen).
 /// </summary>
+/// <param name="OnlineOnly">Fotos der Serie nur in OneDrive (Grund „online-only:n“; Tooltip und Platzhalter-Hinweis, Teil B 0.5.53).</param>
 public sealed record SeriesMark(
     int FileId,
     int SeriesId,
@@ -54,7 +55,8 @@ public sealed record SeriesMark(
     bool IsCover,
     SeriesState State,
     bool IsMerged,
-    double Confidence)
+    double Confidence,
+    int OnlineOnly = 0)
 {
     public bool IsOffered => Confidence >= SeriesLimits.OfferThreshold && State != SeriesState.Dismissed;
 }
@@ -205,6 +207,30 @@ public static class SeriesSql
                 WHERE mc.SourceFileId = {f}.Id AND rz.Missing = 0 AND ({resultScopeCondition}))
         """;
 
+    /// <summary>
+    /// Dieselbe Regel wie <see cref="CollapsedSource"/> als nicht korrelierte Unterabfrage (Teil B 0.5.53): die Quellen aller
+    /// Ergebnisse, die <paramref name="resultScopeCondition"/> erfüllen und nicht fehlen — für <c>f.Id NOT IN (…)</c> in der
+    /// Seiten- und Zählabfrage der Galerie. SQLite rechnet sie einmal je Abfrage (kleine Menge) statt einmal je Datei.
+    /// </summary>
+    public static string CollapsedSourceIds(string resultScopeCondition) => $"""
+        SELECT mc.SourceFileId FROM MergedPhotoSources mc JOIN Files rz ON rz.Id = mc.ResultFileId
+        WHERE rz.Missing = 0 AND ({resultScopeCondition})
+        """;
+
+    /// <summary>
+    /// <see cref="MemberOf"/> als nicht korrelierte Unterabfrage (Teil B 0.5.53, Alias <c>sx</c>): alle nicht herausgenommenen Fotos der
+    /// Serien, die <paramref name="seriesCondition"/> erfüllen — für <c>f.Id IN (…)</c>, einmal je Abfrage statt einmal je Datei.
+    /// </summary>
+    public static string MemberIds(string seriesCondition) => $"""
+        SELECT ix.FileId FROM PhotoSeriesItems ix JOIN PhotoSeries sx ON sx.Id = ix.SeriesId
+        WHERE ix.Origin <> 2 AND ({seriesCondition})
+        """;
+
+    /// <summary><see cref="IsCover"/> als nicht korrelierte Unterabfrage (Teil B 0.5.53, Alias <c>sx</c>): die Titelbilder der Serien.</summary>
+    public static string CoverIds(string seriesCondition) => $"""
+        SELECT sx.CoverFileId FROM PhotoSeries sx WHERE sx.CoverFileId IS NOT NULL AND ({seriesCondition})
+        """;
+
     /// <summary>„Eine Kachel je Serie“: Titelbild — die Datei <paramref name="f"/> ist das erste Foto ihrer Serie (Alias <c>sc</c>).</summary>
     public static string IsCover(string f, string seriesCondition) => $"""
         EXISTS (SELECT 1 FROM PhotoSeries sc WHERE sc.CoverFileId = {f}.Id AND ({seriesCondition.Replace("sx.", "sc.", StringComparison.Ordinal)}))
@@ -245,13 +271,14 @@ public sealed class SeriesService(
                 ct.ThrowIfCancellationRequested();
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText = $"""
-                    SELECT i.FileId, s.Id, s.Kind, s.SuggestedProjection, s.ItemCount, s.CoverFileId, s.State, s.Confidence, {SeriesSql.Merged("s")}
+                    SELECT i.FileId, s.Id, s.Kind, s.SuggestedProjection, s.ItemCount, s.CoverFileId, s.State, s.Confidence, {SeriesSql.Merged("s")}, s.ReasonsJson
                     FROM PhotoSeriesItems i JOIN PhotoSeries s ON s.Id = i.SeriesId
                     WHERE i.FileId IN ({string.Join(',', chunk)}) AND i.Origin <> 2 AND s.ItemCount >= 2;
                     """;
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
+                    var reasons = r.GetString(9);
                     var mark = new SeriesMark(
                         r.GetInt32(0),
                         r.GetInt32(1),
@@ -261,7 +288,8 @@ public sealed class SeriesService(
                         !r.IsDBNull(5) && r.GetInt32(5) == r.GetInt32(0),
                         (SeriesState)r.GetInt32(6),
                         r.GetInt64(8) != 0,
-                        r.GetDouble(7));
+                        r.GetDouble(7),
+                        reasons.Contains(SeriesReasons.OnlineOnly, StringComparison.Ordinal) ? OnlineOnlyOf(reasons) : 0);
                     if (!result.TryGetValue(mark.FileId, out var known) || Rank(mark) > Rank(known))
                     {
                         result[mark.FileId] = mark;
@@ -273,6 +301,10 @@ public sealed class SeriesService(
         }, ct);
 
     private static double Rank(SeriesMark m) => (m.IsOffered ? 10 : 0) + m.Confidence;
+
+    /// <summary>Zahl aus dem Grund „online-only:n“ (0 ohne).</summary>
+    private static int OnlineOnlyOf(string reasonsJson)
+        => int.TryParse(SeriesReasons.ValueOf(ParseReasons(reasonsJson), SeriesReasons.OnlineOnly), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : 0;
 
     public Task<IReadOnlyList<SeriesSummary>> ListAsync(SeriesQuery query, CancellationToken ct = default)
     {

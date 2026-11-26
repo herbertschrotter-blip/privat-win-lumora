@@ -3,6 +3,62 @@
 Alle nennenswerten Änderungen an Lumora (bis 0.2.48 „PhotoViewer V3“). Format: `[Version] — Datum`, oberster Eintrag = aktuelle Version
 (Versionsquelle für das Commit-Profil in `CLAUDE.md`).
 
+## [0.5.53] — 2026-11-26
+
+### Wpf — Serien Stufe 2 Teil B: Rahmen, Leiste, Ein-Klick, Stapel (ADR-0078 Nachtrag 0.5.53)
+- **Farbiger Rahmen je Serien-Art** (Abnahme Nr. 20) auf allen Kacheln einer Serie — in Kacheln, Collage, Listenansicht und
+  Ordner-Zeilen: Panorama blau durchgezogen, Belichtungsreihe orange lang gestrichelt, Serienbild grün gepunktet, Fokusreihe
+  violett Strich-Punkt, Intervall türkis kurz gestrichelt (Farbe **und** Strichart, damit auch bei Farbschwäche lesbar), je
+  eine helle und dunkle Farbe; schon zusammengefügt = gedämpft; „Keine Serie“ ohne Rahmen (mit „Verworfene Serien zeigen“
+  grau gepunktet); unsichere Serien (0,5–0,7) ohne Rahmen. Der Rahmen ist ein schlankes Zeichen-Element innen im Bild ohne
+  Automation-Peer — die Kachel bleibt ein Blatt; Art und Zahl im Tooltip („Panorama · 26 Fotos · neu“) und im Hilfetext der
+  Kachel. Daten je Seite gebündelt (eine Abfrage), mit Background-Priorität an den UI-Thread.
+- **Chip „Serien · n neu“** in der Zeile „Inhalt“ neben „Doppelte“ mit Flyout: Arten mit Zahl und Legende, Panoramen je
+  Aufnahmeart, Zustand Neu | Offen | Alle | Zusammengefügt | Verworfene, „Eine Kachel je Serie“ (Titelkachel mit Marke,
+  „neu“ und Ein-Klick-Knopf), Stand der Erkennung, Ordner nur in OneDrive, Stapel „Alle n sichtbaren zusammenfügen…“; in
+  „Es gilt“ als eigene Bedingung, mit allen Filtern kombinierbar. Keine Art angehakt heißt keine Serie (nicht „alle“).
+- **Serien-Leiste** („Serie zeigen“: Titelkachel, Doppelklick/Enter, Rechtsklick): Art, Titel, Zeitspanne, Kamera,
+  Sicherheit, Gründe als Chips, **Ein-Klick** „Panorama 360° zusammenfügen“ (Fenster mit Serie und Aufnahmeart, Vorschau
+  startet sofort) mit Pfeil für andere Aufnahmearten, Alle auswählen, **Serie anpassen** (Auswahl herausnehmen bzw. wieder
+  aufnehmen, herausgenommene gedimmt), **Keine Serie** / „Wieder als Serie zeigen“; beim Öffnen „gesehen“ (Zähler sinkt).
+  Fotos nur in OneDrive: Hinweis in der Leiste, nie ein Download.
+- **Rechtsklick:** „Bearbeiten ▸ Serie mit n Fotos zusammenfügen…“ (statt „Zusammenfügen…“ bei einem Foto einer Serie),
+  „Serie zeigen“, „Keine Serie“ bzw. „Wieder als Serie zeigen“, „Zur Serie hinzufügen ▸“ (Serien des Ordners);
+  „Suchen ▸ Gleiche Serie“ neben „Quellen“ / „Zusammengefügtes Ergebnis“.
+- **Quellen einklappen** (Abnahme Nr. 13, Standard an): Quellen eines Ergebnisses im Bereich bzw. gezeigten Ordner fehlen in
+  der Galerie — in der Seitenabfrage, nur wenn es Ergebnisse gibt (sonst gleicher Abfrageplan); nicht neben dem Filter
+  „Serien“ oder einer Suche nach Dateien.
+- **Stapel-Dialog** „48 Panoramen zusammenfügen“: Gruppen mit umstellbarer Aufnahmeart (ohne sicheren Vorschlag „Automatisch“), Zeit- und Fotozahl, „ohne
+  Einzelvorschau“, Fotos nur in OneDrive (herunterladen nur mit Haken), Nebenbei | Mit Vorrang; der Lauf ist ein Vorgang in der
+  Aktivitäts-Anzeige mit Pause, Abbrechen, „Ergebnisse zeigen“ und „Rückgängig“. Aus dem Flyout oder bei gewählten
+  Titelkacheln („n Serien zusammenfügen…“ in der Aktionsleiste).
+- **Stapel „nebenbei“ weicht einer Vorschau mit Vorrang auch mitten im Ausrichten** (offener Punkt aus Teil A): das Ausrichten
+  bricht ab, der Stapel wartet und beginnt dieselbe Serie neu; ein Speichern läuft immer zu Ende (kein halbes, kein doppeltes
+  Ergebnis).
+- **Einstellungen › Zusammenfügen › Serien erkennen:** an/aus, Arten (mit Rahmen-Muster), Zeitlücken Serienbild/Panorama,
+  mindestens n Fotos, Verworfene zeigen, Stand der Erkennung, „Serien neu erkennen“; dazu „Quellen einklappen“ (Ergebnis) und
+  „Stapel nebenbei ab n Serien“ (Rechnen). Änderungen melden sich bei der Galerie (`SeriesSettingsChangedMessage`).
+- **Schnittstellen ergänzt** (Teil A): `SeriesMark.OnlineOnly`, `SeriesBatchGroup.SeriesIds`, `SeriesSql.MemberIds`,
+  `CoverIds`, `CollapsedSourceIds` (nicht korreliert, einmal je Abfrage).
+- **Rauchtest-Schritt „Serien“** mit einer synthetischen Serie (Ordner `100_0001`, drei zur Laufzeit gezeichnete Fotos):
+  Erkennung, Chip und Flyout, eine Kachel je Serie, Serien-Leiste, Rahmen hell/dunkel, Rechtsklick, Suchen ▸ Gleiche Serie,
+  Ein-Klick, Anpassen, Keine Serie + wieder, Stapel-Dialog, Einstellungen; dazu ein UI-Rundgang für Bildschirmfotos und Messung
+  an einer Katalog-Kopie (`LUMORA_UI_TOUR=series`, nur Entwicklung). Der Schritt „Doppelte“ wartet nach „Übrige in den
+  Papierkorb“ auf das Neuladen der Seite: das Laden am Ende des Aufräumens kann vom Neuladen nach dem Entfernen überholt werden
+  und setzt „Rückgängig“ dann nicht selbst — mit den Zeiten von Teil B geschah das in jedem Lauf.
+- **Tests:** Rahmen-Regel und Texte, Kachel, Flyout-Zahlen, Filter, Serien-Leiste (gesehen, zurück zum Filter), Ein-Klick-Anfrage
+  und Pfeil, Anpassen/Keine Serie/wieder, keine Art = keine Serie, ein fremder Filter schließt die offene Serie, Stapel-Plan und
+  -Auftrag (auch „Automatisch“), Einstellungen laden/speichern/melden, Galerie-SQL (Filter,
+  Titelbild, abgeleiteter Zustand, geöffnete Serie, Quellen einklappen, unveränderter Plan ohne Ergebnisse), Stapel weicht aus.
+- Mockup 28 nachgezogen (Ansichten 1–3, 12, 15: Rahmen statt Marke, Legende, Leiste, Anpassen, Stapel, Einstellungen).
+
+### Offen
+- Eine falsch zugeordnete „eigene“ Ergebnis-Datei lässt sich weiter nicht lösen: ohne gemerkte Ablehnung (Schema) würde die
+  nächste Erkennung sie wieder zuordnen.
+- Arten und Zustand des Filters „Serien“ werden noch nicht im intelligenten Album gespeichert.
+- „Eine Kachel je Serie“ zeigt auch nach dem Zusammenfügen das erste Foto (nicht das Ergebnis); Probe-Vorschau in der Leiste
+  kommt mit Stufe 3; Serien-Einträge nur im Rechtsklick der Galerie, nicht in der Lightbox.
+
 ## [0.5.52] — 2026-11-26
 
 ### Imaging — Serien Stufe 2 Teil A: Erkennung, Schema, Hintergrund (ADR-0078 Nachtrag 0.5.52)

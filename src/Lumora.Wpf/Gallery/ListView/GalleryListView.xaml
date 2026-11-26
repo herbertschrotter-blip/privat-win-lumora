@@ -8,6 +8,7 @@
              xmlns:tags="clr-namespace:Lumora.Gallery.Tags"
              xmlns:vm="clr-namespace:Lumora.Gallery.ViewModels"
              xmlns:local="clr-namespace:Lumora.Gallery.ListView"
+             xmlns:series="clr-namespace:Lumora.SeriesUi"
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:GalleryViewModel, IsDesignTimeCreatable=False}"
              x:Name="Root"
@@ -27,7 +28,11 @@
             <StackPanel Orientation="Horizontal" ToolTip="{Binding SourcePath}">
                 <Border Width="40" Height="28" Margin="0,1,8,1" CornerRadius="3" ClipToBounds="True"
                         Background="{DynamicResource ControlFillColorDefaultBrush}">
-                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="LowQuality" />
+                    <Grid>
+                        <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="LowQuality" />
+                        <!-- Serien-Rahmen je Art auch in der Liste (ADR-0078 Abnahme Nr. 20, Teil B) -->
+                        <series:SeriesFrameVisual Frame="{Binding SeriesFrame}" IsDimmed="{Binding IsSeriesMerged}" StrokeThickness="2" CornerRadius="3" />
+                    </Grid>
                 </Border>
                 <ui:SymbolIcon Symbol="Play24" FontSize="12" Margin="0,0,4,0" VerticalAlignment="Center"
                                Visibility="{Binding IsVideo, Converter={StaticResource BoolToVis}}" />

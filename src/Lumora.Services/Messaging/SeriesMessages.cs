@@ -34,3 +34,9 @@ public sealed record SeriesIndexStatus(bool IsRunning, int Done, int Total, stri
 
 /// <summary>Fortschritt der Serien-Erkennung (Aktivitäts-Anzeige „Serien erkennen · 12 400 / 48 000“).</summary>
 public sealed record SeriesIndexStatusMessage(SeriesIndexStatus Status);
+
+/// <summary>
+/// Einstellungen › Zusammenfügen › Serien wurden gespeichert (Teil B 0.5.53): die Galerie liest „Quellen einklappen“ und
+/// „Verworfene zeigen“ neu.
+/// </summary>
+public sealed record SeriesSettingsChangedMessage;

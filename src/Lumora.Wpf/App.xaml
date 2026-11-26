@@ -3,7 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:local="clr-namespace:Lumora"
-             xmlns:branding="clr-namespace:Lumora.Shell.Branding">
+             xmlns:branding="clr-namespace:Lumora.Shell.Branding"
+             xmlns:series="clr-namespace:Lumora.SeriesUi">
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
@@ -11,6 +12,8 @@
                 <ui:ControlsDictionary />
                 <!-- Lumora-Markenpinsel je Farbschema (ADR-0047), folgt ApplicationThemeManager.Changed -->
                 <branding:LumoraBrandDictionary />
+                <!-- Serien-Rahmen je Art, hell/dunkel (ADR-0078 Abnahme Nr. 20, Stufe 2 Teil B) -->
+                <series:SeriesColorDictionary />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Application.Resources>

@@ -159,6 +159,9 @@ internal sealed partial class SmokeScenario
         Check(await DbScalarAsync<int>("SELECT Rating FROM Files WHERE Id = $id", ("$id", originalId)).ConfigureAwait(true) == 5, "Bewertung auf das Original übertragen");
         var batch = await DbRowsAsync("SELECT OperationType, Status, Description FROM OperationBatches ORDER BY Id DESC LIMIT 1").ConfigureAwait(true);
         Check(batch.Single().StartsWith("0 | 2 | Doppelte aufgeräumt: 1 Datei", StringComparison.Ordinal), $"Protokoll: {batch.Single()}");
+        // Das Laden am Ende von „Aufräumen“ kann von dem Neuladen nach FilesChangedMessage(Removed) überholt werden (bricht ab, ohne
+        // UndoInfo zu setzen) — „Rückgängig“ kommt dann mit dem neueren Laden. Darauf warten statt auf das erste Laden.
+        await WaitUntilAsync(() => vm.UndoInfo is not null && !vm.IsLoading, ShortWait, "„Rückgängig“ nach dem Neuladen angeboten").ConfigureAwait(true);
         Check(vm.UndoInfo is not null && vm.StatusText?.StartsWith("1 Datei im Papierkorb", StringComparison.Ordinal) == true, $"Ergebniszeile: {vm.StatusText}");
 
         // (7) Rückgängig: Kopie mit derselben FileId und Bewertung zurück, Übertragung zurückgenommen

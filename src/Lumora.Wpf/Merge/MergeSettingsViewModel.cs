@@ -25,11 +25,17 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
     /// <summary>Ein Speichervorgang zur Zeit, in der Reihenfolge der Änderungen (der letzte Stand gewinnt).</summary>
     private readonly SemaphoreSlim _saveGate = new(1, 1);
 
-    public MergeSettingsViewModel(IMergeService service, ILogger<MergeSettingsViewModel>? logger = null)
+    public MergeSettingsViewModel(IMergeService service, ILogger<MergeSettingsViewModel>? logger = null, Lumora.SeriesUi.SeriesSettingsViewModel? series = null)
     {
         _service = service;
         _logger = logger ?? (ILogger)NullLogger.Instance;
+        Series = series;
     }
+
+    /// <summary>Teil „Serien erkennen“ (ADR-0078 Stufe 2 Teil B, 0.5.53); null ohne Serien-Dienst (Tests).</summary>
+    public Lumora.SeriesUi.SeriesSettingsViewModel? Series { get; }
+
+    public bool HasSeries => Series is not null;
 
     [ObservableProperty] private bool _isLoaded;
 
@@ -122,6 +128,10 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
             : "Volle Auflösung; reicht der Arbeitsspeicher nicht, die größte passende Stufe. Keine Kante über 65 500 px (JPEG).";
         IsLoaded = true;
         _ = CheckToolAsync();
+        if (Series is not null)
+        {
+            await Series.RefreshAsync().ConfigureAwait(true); // Serien erkennen (Teil B 0.5.53)
+        }
     }
 
     private async Task CheckToolAsync()

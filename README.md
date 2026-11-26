@@ -560,6 +560,26 @@ neben dem ersten Einzelbild (`<erstes Bild>_panorama.jpg`) mit Rückgängig.
 - **OneDrive:** liegen Fotos nur online, fragt das Fenster: „Herunterladen und fortfahren“, „Ohne diese Fotos“ oder
   Abbrechen. In einer versteckten Bibliothek bleiben Zwischenstände und Ergebnis im Container.
 
+### Serien — erkannt, markiert, mit einem Klick zusammenfügen (seit 0.5.53, ADR-0078 Stufe 2)
+Lumora erkennt still im Hintergrund, welche Fotos zusammengehören (Drohnen-Panorama-Ordner, Schwenks, Belichtungsreihen,
+Serienbilder, Fokusreihen, Intervalle) — Fotos nur in OneDrive zählen mit ihren Katalogdaten, es wird nie etwas heruntergeladen.
+- **Rahmen:** jede Kachel einer Serie trägt einen Rahmen in der Farbe **und** Strichart ihrer Art (Panorama blau durchgezogen,
+  Belichtungsreihe orange gestrichelt, Serienbild grün gepunktet, Fokusreihe violett Strich-Punkt, Intervall türkis kurz
+  gestrichelt) — in Kacheln, Collage, Liste und Ordner-Zeilen. Art und Zahl im Tooltip; schon zusammengefügt = Rahmen gedämpft.
+- **Chip „Serien · n neu“** (Zeile „Inhalt“): Flyout mit Arten samt Zahl und Legende, Zustand (Neu | Offen | Alle |
+  Zusammengefügt | Verworfene), **Eine Kachel je Serie**, Stand der Erkennung und **Alle n sichtbaren zusammenfügen…** (Stapel).
+- **Serie zeigen** (Titelkachel anklicken bzw. Doppelklick/Enter, Rechtsklick „Serie zeigen“): Bedingung „Serie: …“ und
+  Serien-Leiste mit Gründen, **Ein-Klick** („Panorama 360° zusammenfügen“, Pfeil für andere Aufnahmearten), Alle auswählen,
+  **Serie anpassen** (Auswahl herausnehmen bzw. wieder aufnehmen), **Keine Serie** (im Flyout unter „Verworfene“ wieder
+  herstellbar). Rechtsklick außerdem „Serie mit n Fotos zusammenfügen…“, „Zur Serie hinzufügen ▸“ und „Suchen ▸ Gleiche Serie“.
+- **Stapel:** mehrere Serien ohne Einzelvorschau — die Prüfung vor dem Speichern läuft trotzdem; „nebenbei“ (halbe Kerne,
+  weicht einer Vorschau mit Vorrang aus) oder „mit Vorrang“; ein Vorgang in der Aktivitäts-Anzeige mit Pause, Abbrechen,
+  „Ergebnisse zeigen“ und „Rückgängig“ für alle.
+- **Quellen einklappen:** liegt ein Ergebnis im gezeigten Bereich, verschwinden seine Quellen aus der Galerie (über die
+  Ergebnis-Marke und „Suchen ▸ Quellen“ erreichbar; der Filter „Serien“ zeigt sie immer).
+- **Einstellungen › Zusammenfügen › Serien erkennen:** an/aus, Arten, Zeitlücken, mindestens n Fotos, Verworfene zeigen,
+  Quellen einklappen, Stapel nebenbei ab n Serien, Stand und „Serien neu erkennen“ (angepasste und verworfene Serien bleiben).
+
 ### Diashow (seit 0.4.9, ADR-0059)
 Vollbild-Diashow ohne Musik auf dem Bildschirm des Hauptfensters, schwarz: Fotos blenden ineinander über und zoomen
 langsam (Ken Burns) auf die erkannten Gesichter, ohne Gesichter auf die Bildmitte — nie mit schwarzen Rändern. Unten links

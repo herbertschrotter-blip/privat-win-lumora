@@ -80,7 +80,7 @@ public sealed partial class GalleryViewModel
     /// </summary>
     public GalleryFilterState FilterState
     {
-        get => new(MediaFilter, FavoritesOnly, LocationFilter, MinRating) { Place = _placeFilter, Geo = _geoFilter, Duplicates = DuplicateFilter, LovedOnly = LovedOnly, Tour = _tourFilter }; // Ort/Karte: ADR-0050, Doppelte: ADR-0053, Lieblinge: ADR-0072, Tour: ADR-0073
+        get => new(MediaFilter, FavoritesOnly, LocationFilter, MinRating) { Place = _placeFilter, Geo = _geoFilter, Duplicates = DuplicateFilter, LovedOnly = LovedOnly, Tour = _tourFilter, Series = SeriesFilter }; // Ort/Karte: ADR-0050, Doppelte: ADR-0053, Lieblinge: ADR-0072, Tour: ADR-0073, Serien: ADR-0078 Teil B
         set
         {
             var suppress = _suppressReload;
@@ -95,6 +95,7 @@ public sealed partial class GalleryViewModel
                 LovedOnly = value.LovedOnly; // ADR-0072
                 SetPlaceFiltersFromState(value); // GalleryViewModel.Places.cs
                 SetTourFromState(value); // GalleryViewModel.Tours.cs
+                Series?.SetFilter(value.Series); // Serien (ADR-0078 Teil B, GalleryViewModel.Series.cs)
             }
             finally
             {
@@ -197,6 +198,7 @@ public sealed partial class GalleryViewModel
             LovedOnly = false; // ADR-0072
             ResetPlaceFilterCore(); // Ort und Kartenausschnitt (ADR-0050)
             ResetTourFilterCore(); // Tour (ADR-0073 Stufe 7)
+            Series?.Reset(); // Serien bzw. geöffnete Serie (ADR-0078 Teil B)
         }
         finally
         {
@@ -233,6 +235,13 @@ public sealed partial class GalleryViewModel
         if (filter.Tour is not null)
         {
             return "Keine Fotos aus der Zeit dieser Tour."; // ADR-0073 Stufe 7
+        }
+
+        if (filter.Series is { } series) // ADR-0078 Teil B
+        {
+            return series.IsOpenSeries
+                ? "Diese Serie hat hier keine Fotos (mehr) — sie liegen in einem anderen Ordner oder fallen unter einen weiteren Filter."
+                : "Keine Serien in diesem Zustand — oder die Erkennung läuft noch im Hintergrund (Aktivitäts-Anzeige).";
         }
 
         if (filter.Geo is { IsActive: true })
@@ -391,6 +400,10 @@ public sealed partial class GalleryViewModel
 
         list.AddRange(PlaceConditions().Select(c => (c.Kind, c.Label, (int?)null))); // Ort, Kartenausschnitt (ADR-0050)
         list.AddRange(TourConditions().Select(c => (c.Kind, c.Label, (int?)null))); // Tour (ADR-0073 Stufe 7)
+        if (SeriesConditionLabel is { } seriesLabel) // Serien (ADR-0078 Teil B, GalleryViewModel.Series.cs)
+        {
+            list.Add((GalleryFilterConditionKind.Series, seriesLabel, null));
+        }
 
         if (HasTagFilter)
         {
@@ -538,6 +551,8 @@ public sealed partial class GalleryViewModel
                 return ClearMapAreaFilterAsync();
             case GalleryFilterConditionKind.Tour:
                 return ClearTourFilterAsync(); // ADR-0073 Stufe 7
+            case GalleryFilterConditionKind.Series:
+                return ClearSeriesConditionAsync(); // ADR-0078 Teil B
             case GalleryFilterConditionKind.Motifs:
                 return ClearMotifFilterAsync(); // ADR-0052
             case GalleryFilterConditionKind.Album:

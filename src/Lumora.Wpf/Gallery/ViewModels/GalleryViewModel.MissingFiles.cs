@@ -33,6 +33,7 @@ public sealed partial class GalleryViewModel
     {
         RemoveMissingSelectionCommand.NotifyCanExecuteChanged();
         OnSelectionChangedForMerge(); // „Zusammenfügen…“ in der Aktionsleiste (ADR-0078)
+        OnSelectionChangedForSeries(); // „n Serien zusammenfügen…“ bei gewählten Titelkacheln (ADR-0078 Teil B)
     }
 
     partial void OnIsOperationRunningChanged(bool value) => RemoveMissingSelectionCommand.NotifyCanExecuteChanged();

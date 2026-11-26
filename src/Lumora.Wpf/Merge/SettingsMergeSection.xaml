@@ -5,6 +5,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:local="clr-namespace:Lumora.Merge"
+             xmlns:series="clr-namespace:Lumora.SeriesUi"
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance local:MergeSettingsViewModel, IsDesignTimeCreatable=False}"
              d:DesignWidth="1000">
@@ -14,13 +15,14 @@
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="../Settings/Sections/SettingsStyles.xaml" />
             </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVis" />
         </ResourceDictionary>
     </UserControl.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Style="{StaticResource SectionPanel}">
             <TextBlock Style="{StaticResource Lead}"
-                       Text="Aus mehreren Fotos eines: Panorama aus der Auswahl (Rechtsklick › Bearbeiten › Zusammenfügen…). Die Einzelbilder bleiben unverändert — das Ergebnis wird eine neue Datei mit Rückgängig." />
+                       Text="Aus mehreren Fotos eines: Panorama aus der Auswahl (Rechtsklick › Bearbeiten › Zusammenfügen…) oder aus einer erkannten Serie (Galerie › Serien, Ein-Klick oder Stapel). Die Einzelbilder bleiben unverändert — das Ergebnis wird eine neue Datei mit Rückgängig." />
 
             <!-- Farbe und Kugel -->
             <Border Style="{StaticResource SectionCard}" AutomationProperties.Name="Panorama">
@@ -47,6 +49,87 @@
                     <RadioButton GroupName="MergeSphere" Content="Horizontstreifen (wie die bisherigen Photoshop-Panoramen)" IsChecked="{Binding SphereBand}" />
                     <RadioButton GroupName="MergeSphere" Margin="0,4,0,0" Content="2 : 1 · Rundum-Bild mit gefülltem Zenit/Nadir (für 360°-Betrachter)" IsChecked="{Binding SphereFull}" />
                     <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" Text="Im Fenster jedes Mal wählbar; die letzte Wahl gilt als Vorauswahl." />
+                </StackPanel>
+            </Border>
+
+            <!-- Serien erkennen (ADR-0078 Punkt 17 Teil Serien, Mockup 28 Ansicht 15; Stufe 2 Teil B 0.5.53) — DataContext = SeriesSettingsViewModel -->
+            <Border Style="{StaticResource SectionCard}" AutomationProperties.Name="Serien erkennen" AutomationProperties.AutomationId="SettingsSeriesCard"
+                    DataContext="{Binding Series}" Visibility="{Binding DataContext.HasSeries, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                        <ui:SymbolIcon Symbol="Stack24" FontSize="16" Margin="0,0,8,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                        <ui:TextBlock Style="{StaticResource SectionTitle}" Margin="0" Text="Serien erkennen" />
+                    </StackPanel>
+                    <ui:ToggleSwitch Content="Serien still im Hintergrund erkennen" IsChecked="{Binding Enabled}" AutomationProperties.AutomationId="SettingsSeriesEnabled" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0"
+                               Text="Datei-Spur Vorrang 3 (nach Datum/Orte, Doppelten und Foto-Güte; vor Prüfsummen und Vorschaubildern auf Vorrat). Wartet, sobald du auf etwas wartest, und lädt nie aus OneDrive herunter." />
+
+                    <TextBlock Style="{StaticResource Label}" Margin="0,14,0,4" Text="Arten (mit Rahmen in der Galerie)" />
+                    <ItemsControl ItemsSource="{Binding Kinds}" Focusable="False" IsEnabled="{Binding Enabled}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type series:SeriesSettingsKind}">
+                                <CheckBox IsChecked="{Binding IsChecked}" Margin="0,0,18,4" MinWidth="0" AutomationProperties.Name="{Binding Name}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <series:SeriesLegendSwatch Frame="{Binding Frame}" Margin="0,0,6,0" />
+                                        <ui:SymbolIcon Symbol="{Binding Symbol}" FontSize="13" Margin="0,0,4,0" />
+                                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </CheckBox>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0"
+                               Text="Angeboten werden in dieser Stufe Panoramen (Ein-Klick, Stapel); die übrigen Arten werden schon erkannt und markiert, ihre Verfahren kommen später." />
+
+                    <Grid Margin="0,14,0,0" IsEnabled="{Binding Enabled}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="230" />
+                            <ColumnDefinition Width="260" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Style="{StaticResource Label}" VerticalAlignment="Center" Text="Zeitlücke Serienbild" />
+                        <Slider Grid.Column="1" Minimum="0.5" Maximum="10" Value="{Binding BurstGapSeconds}" TickFrequency="0.5" IsSnapToTickEnabled="True"
+                                AutomationProperties.Name="Zeitlücke Serienbild" />
+                        <TextBlock Grid.Column="2" Margin="10,0,0,0" VerticalAlignment="Center" Text="{Binding BurstGapText}" />
+
+                        <TextBlock Grid.Row="1" Style="{StaticResource Label}" Margin="0,8,0,0" VerticalAlignment="Center" Text="Zeitlücke Panorama (aus der Hand)" />
+                        <Slider Grid.Row="1" Grid.Column="1" Margin="0,8,0,0" Minimum="3" Maximum="120" Value="{Binding PanoramaGapSeconds}" TickFrequency="1" IsSnapToTickEnabled="True"
+                                AutomationProperties.Name="Zeitlücke Panorama" />
+                        <TextBlock Grid.Row="1" Grid.Column="2" Margin="10,8,0,0" VerticalAlignment="Center" Text="{Binding PanoramaGapText}" />
+
+                        <TextBlock Grid.Row="2" Style="{StaticResource Label}" Margin="0,8,0,0" VerticalAlignment="Center" Text="Mindestens" />
+                        <Slider Grid.Row="2" Grid.Column="1" Margin="0,8,0,0" Minimum="2" Maximum="20" Value="{Binding MinPhotos}" TickFrequency="1" IsSnapToTickEnabled="True"
+                                AutomationProperties.Name="Mindestens Fotos" />
+                        <TextBlock Grid.Row="2" Grid.Column="2" Margin="10,8,0,0" VerticalAlignment="Center" Text="{Binding MinPhotosText}" />
+                    </Grid>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" Text="DJI-Panorama-Ordner zählen immer. Eine Änderung erkennt neu — verworfene und angepasste Serien bleiben." />
+
+                    <ui:ToggleSwitch Margin="0,12,0,0" Content="Verworfene Serien zeigen (grau gepunkteter Rahmen)" IsChecked="{Binding ShowDismissed}"
+                                     AutomationProperties.AutomationId="SettingsSeriesShowDismissed" />
+
+                    <Grid Margin="0,14,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource ValueText}" Text="Stand" />
+                            <TextBlock Style="{StaticResource Hint}" Text="{Binding StateText}" TextWrapping="Wrap" AutomationProperties.AutomationId="SettingsSeriesState" />
+                        </StackPanel>
+                        <ui:Button Grid.Column="1" VerticalAlignment="Center" Content="Serien neu erkennen" Icon="{ui:SymbolIcon ArrowSync24}"
+                                   Command="{Binding RedetectCommand}" AutomationProperties.AutomationId="SettingsSeriesRedetect"
+                                   ToolTip="Alle Ordner neu prüfen — „Keine Serie“ und von Hand angepasste Serien bleiben" />
+                    </Grid>
                 </StackPanel>
             </Border>
 
@@ -85,6 +168,11 @@
                     <ui:ToggleSwitch Margin="0,14,0,0" Content="Gemeinsame Tags übernehmen" IsChecked="{Binding CopyCommonTags}" />
                     <ui:ToggleSwitch Margin="0,10,0,0" Content="Sterne und Favorit übernehmen" IsChecked="{Binding CopyRating}" />
                     <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" Text="Höchste Sternezahl der Quellen; Favorit, wenn mindestens eine Quelle Favorit ist. Personen erkennt die Gesichtserkennung im Ergebnis neu." />
+                    <!-- Quellen einklappen (Abnahme Nr. 13, Teil B 0.5.53) -->
+                    <ui:ToggleSwitch Margin="0,14,0,0" Content="Quellen zusammengefügter Serien in der Galerie einklappen" IsChecked="{Binding Series.CollapseSources}"
+                                     Visibility="{Binding HasSeries, Converter={StaticResource BoolToVis}}" AutomationProperties.AutomationId="SettingsSeriesCollapse" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" Visibility="{Binding HasSeries, Converter={StaticResource BoolToVis}}"
+                               Text="Nur, wenn das Ergebnis im Bereich bzw. im gezeigten Ordner liegt. Die Quellen bleiben über die Ergebnis-Marke und „Suchen ▸ Quellen“ erreichbar; der Filter „Serien“ zeigt sie immer." />
                 </StackPanel>
             </Border>
 
@@ -110,6 +198,20 @@
                         </StackPanel>
                         <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding ToolState}" AutomationProperties.AutomationId="SettingsMergeTool" />
                     </Grid>
+                    <!-- Stapel nebenbei ab n Serien (ADR-0078 Punkt 17 „Rechnen“, Teil B 0.5.53) -->
+                    <Grid Margin="0,12,0,0" Visibility="{Binding HasSeries, Converter={StaticResource BoolToVis}}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="230" />
+                            <ColumnDefinition Width="260" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Style="{StaticResource Label}" VerticalAlignment="Center" Text="Stapel nebenbei" />
+                        <Slider Grid.Column="1" Minimum="1" Maximum="20" Value="{Binding Series.StackBackgroundFrom}" TickFrequency="1" IsSnapToTickEnabled="True"
+                                AutomationProperties.Name="Stapel nebenbei ab Serien" />
+                        <TextBlock Grid.Column="2" Margin="10,0,0,0" VerticalAlignment="Center" Text="{Binding Series.StackText}" />
+                    </Grid>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" Visibility="{Binding HasSeries, Converter={StaticResource BoolToVis}}"
+                               Text="Nebenbei: halbe Kerne, der Hintergrund läuft weiter, eine Vorschau mit Vorrang geht vor (auch mitten im Ausrichten). Im Stapel-Dialog umstellbar." />
                 </StackPanel>
             </Border>
 
@@ -118,7 +220,7 @@
                 <StackPanel>
                     <ui:TextBlock Style="{StaticResource SectionTitle}" Text="Kommt später" />
                     <TextBlock Style="{StaticResource Hint}"
-                               Text="Serien erkennen (Stufe 2) · Stapel nebenbei (Stufe 2) · RAW/DNG, TIFF 16 bit, Größenwahl und Hugin (Stufe 3) · weitere Verfahren und Hochskalieren danach (Stufen 4–6)." />
+                               Text="RAW/DNG, TIFF 16 bit, Größenwahl und Hugin (Stufe 3) · weitere Verfahren — Belichtungsreihe, Entrauschen, Leute entfernen, Langzeit, Fokus-Stapel, Zeitraffer, Gruppenfoto — und Hochskalieren danach (Stufen 4–6)." />
                 </StackPanel>
             </Border>
         </StackPanel>

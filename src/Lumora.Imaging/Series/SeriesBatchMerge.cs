@@ -20,7 +20,11 @@ public sealed record SeriesBatchRequest(
     bool AllowOnlineOnlyDownload = false);
 
 /// <summary>Eine Gruppe im Stapel-Dialog („48 Panoramen · Kugel 360°“).</summary>
-public sealed record SeriesBatchGroup(MergeMethod Method, PanoramaProjection? Projection, int Count);
+/// <param name="SeriesIds">Serien der Gruppe (der Dialog stellt die Aufnahmeart je Gruppe um, Teil B 0.5.53).</param>
+public sealed record SeriesBatchGroup(MergeMethod Method, PanoramaProjection? Projection, int Count, IReadOnlyList<int>? SeriesIds = null)
+{
+    public IReadOnlyList<int> Ids => SeriesIds ?? [];
+}
 
 /// <summary>Vorschau des Stapel-Dialogs: Gruppen, Fotos, OneDrive, grobe Dauer, Vorschlag „nebenbei“.</summary>
 /// <param name="NotBuilt">Serien, deren Verfahren noch nicht gebaut ist (werden übersprungen).</param>
@@ -110,7 +114,7 @@ public sealed class SeriesBatchMerge(
     {
         ArgumentNullException.ThrowIfNull(seriesIds);
         var config = await settings.LoadAsync(ct).ConfigureAwait(false);
-        var groups = new Dictionary<(MergeMethod, PanoramaProjection?), int>();
+        var groups = new Dictionary<(MergeMethod, PanoramaProjection?), List<int>>();
         int photos = 0, online = 0, notBuilt = 0, count = 0;
         foreach (var id in seriesIds.Distinct())
         {
@@ -128,14 +132,19 @@ public sealed class SeriesBatchMerge(
             }
 
             var key = (s.SuggestedMethod, s.SuggestedProjection);
-            groups[key] = groups.GetValueOrDefault(key) + 1;
+            if (!groups.TryGetValue(key, out var members))
+            {
+                groups[key] = members = [];
+            }
+
+            members.Add(s.Id);
             photos += s.ItemCount;
             online += s.OnlineOnlyCount;
         }
 
-        var background = count >= config.StackBackgroundFrom;
+        var background = count - notBuilt >= config.StackBackgroundFrom; // nur Serien, die wirklich zusammengefügt werden
         var duration = TimeSpan.FromSeconds(PerPhoto.TotalSeconds * photos * (background ? 2 : 1));
-        return new SeriesBatchPlan(count, groups.Select(g => new SeriesBatchGroup(g.Key.Item1, g.Key.Item2, g.Value)).OrderByDescending(g => g.Count).ToList(),
+        return new SeriesBatchPlan(count, groups.Select(g => new SeriesBatchGroup(g.Key.Item1, g.Key.Item2, g.Value.Count, g.Value)).OrderByDescending(g => g.Count).ToList(),
             photos, online, notBuilt, background, duration);
     }
 
@@ -172,7 +181,7 @@ public sealed class SeriesBatchMerge(
                 }
 
                 activity?.Report(i, ids.Count, string.Create(de, $"{i + 1:N0} / {ids.Count:N0}{(request.Background ? " · nebenbei" : " · Vorrang")}"));
-                var outcome = await MergeOneAsync(ids[i], request, cts.Token).ConfigureAwait(false);
+                var outcome = await MergeOneAsync(ids[i], request, activity, cts.Token).ConfigureAwait(false);
                 if (outcome.Saved is { } ok)
                 {
                     saved.Add(ok);
@@ -207,7 +216,7 @@ public sealed class SeriesBatchMerge(
         }
     }
 
-    private async Task<(SeriesBatchSaved? Saved, SeriesBatchSkipped? Skipped)> MergeOneAsync(int seriesId, SeriesBatchRequest request, CancellationToken ct)
+    private async Task<(SeriesBatchSaved? Saved, SeriesBatchSkipped? Skipped)> MergeOneAsync(int seriesId, SeriesBatchRequest request, IActivityHandle? activity, CancellationToken ct)
     {
         var current = await series.GetAsync(seriesId, ct).ConfigureAwait(false);
         if (current is null)
@@ -243,8 +252,28 @@ public sealed class SeriesBatchMerge(
         IMergePreviewSession? session = null;
         try
         {
-            session = merge.OpenPreviewSession(mergeRequest);
-            var preview = await session.StartAsync(ct).ConfigureAwait(false);
+            // „Nebenbei“ weicht einer Vorschau mit Vorrang auch mitten im Ausrichten (Teil B 0.5.53): Ausrichten abbrechen, warten,
+            // dieselbe Serie neu beginnen. Das Speichern selbst wird nie unterbrochen — so entsteht kein halbes und kein doppeltes Ergebnis.
+            MergePreview preview;
+            while (true)
+            {
+                session = merge.OpenPreviewSession(mergeRequest);
+                using var yieldCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                using var watch = request.Background ? WatchForeground(yieldCts) : null;
+                try
+                {
+                    preview = await session.StartAsync(yieldCts.Token).ConfigureAwait(false);
+                    break;
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested && yieldCts.IsCancellationRequested)
+                {
+                    await session.DisposeAsync().ConfigureAwait(false);
+                    session = null;
+                    _logger.LogInformation("Zusammenfügen (Stapel): Serie {Series} weicht einer Vorschau mit Vorrang", seriesId);
+                    await WaitForForegroundAsync(activity, ct).ConfigureAwait(false);
+                }
+            }
+
             if (!preview.CanSave)
             {
                 // unsicher (Prüfung nicht bestanden): nicht speichern, Marke bleibt; „Einzeln öffnen“ in den Details
@@ -343,6 +372,37 @@ public sealed class SeriesBatchMerge(
 
         activity?.Resume();
     }
+
+    /// <summary>Bricht <paramref name="yield"/> ab, sobald der Benutzer auf ein Rechnen wartet (Abfrage alle 250 ms, nur „nebenbei“).</summary>
+    private IDisposable? WatchForeground(CancellationTokenSource yield)
+    {
+        if (foreground is null)
+        {
+            return null;
+        }
+
+        return new Timer(_ =>
+        {
+            try
+            {
+                if (foreground.Need.HasFlag(ForegroundNeed.Cpu))
+                {
+                    yield.Cancel();
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (Exception ex)
+            {
+                // Rückmeldungen am Token (Hilfsprozess beenden …) dürfen den Zeitgeber-Thread nie mitreißen
+                _logger.LogDebug(ex, "Zusammenfügen (Stapel): Ausweichen nicht sauber abgebrochen");
+            }
+        }, null, YieldPoll, YieldPoll);
+    }
+
+    /// <summary>Abfrage-Takt für „Nebenbei weicht einer Vorschau mit Vorrang“.</summary>
+    internal static readonly TimeSpan YieldPoll = TimeSpan.FromMilliseconds(250);
 
     private static TaskCompletionSource CompletedSource()
     {

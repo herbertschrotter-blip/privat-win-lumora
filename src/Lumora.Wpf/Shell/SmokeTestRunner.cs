@@ -97,6 +97,7 @@ public static class SmokeTestRunner
         var root = Environment.GetEnvironmentVariable(RootVariable);
         if (string.IsNullOrWhiteSpace(root))
         {
+            await RunTourIfRequestedAsync(services, navigation, logger).ConfigureAwait(true); // Bildschirmfotos an einer Katalog-Kopie (ADR-0078 Teil B)
             return;
         }
 
@@ -152,6 +153,35 @@ public static class SmokeTestRunner
         {
             var code = failed == 0 ? 0 : 2;
             logger.LogInformation("Rauchtest: App wird beendet (ExitCode {Code})", code);
+            _ = Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Background, () => Application.Current.Shutdown(code));
+        }
+    }
+
+    /// <summary>
+    /// UI-Rundgang „Serien“ (<see cref="SmokeUiTour"/>, nur mit <c>LUMORA_UI_TOUR=series</c> und <c>LUMORA_SMOKE_SHOTS</c>): Bildschirmfotos
+    /// und Scroll-Messung an einer Katalog-Kopie, ohne Rauchtest-Fakes und ohne Datei-Operationen.
+    /// </summary>
+    private static async Task RunTourIfRequestedAsync(IServiceProvider services, INavigationService navigation, ILogger logger)
+    {
+        var shots = Environment.GetEnvironmentVariable(ShotsVariable);
+        if (!SmokeUiTour.IsRequested || string.IsNullOrWhiteSpace(shots) || System.Threading.Interlocked.Exchange(ref s_started, 1) != 0)
+        {
+            return;
+        }
+
+        var code = 0;
+        try
+        {
+            await SmokeUiTour.RunAsync(services, navigation, logger, Path.GetFullPath(shots)).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            code = 2;
+            logger.LogError(ex, "UI-Rundgang fehlgeschlagen");
+        }
+
+        if (Environment.GetEnvironmentVariable(ExitVariable) == "1")
+        {
             _ = Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Background, () => Application.Current.Shutdown(code));
         }
     }

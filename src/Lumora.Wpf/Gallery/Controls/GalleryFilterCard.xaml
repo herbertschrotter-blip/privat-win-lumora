@@ -14,6 +14,7 @@
              xmlns:motifs="clr-namespace:Lumora.Gallery.Motifs"
              xmlns:vm="clr-namespace:Lumora.Gallery.ViewModels"
              xmlns:albums="clr-namespace:Lumora.Albums"
+             xmlns:series="clr-namespace:Lumora.SeriesUi"
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:GalleryViewModel, IsDesignTimeCreatable=False}"
              d:DesignWidth="1028"
@@ -164,6 +165,12 @@
                         <TextBlock Text="Doppelte" VerticalAlignment="Center" />
                     </StackPanel>
                 </ToggleButton>
+
+                <!-- Serien (ADR-0078 Punkt 9, Mockup 28 Ansicht 2; Teil B): Chip „Serien · n neu“ mit Flyout — neben „Doppelte“ -->
+                <!-- Host = DataContext der Karte (auf der Orte-Seite erst im Code-Behind die Galerie): DataContext und Sichtbarkeit setzt das
+                     Steuerelement selbst — kein Pfad auf ein fremdes ViewModel, also kein Binding-Fehler -->
+
+                <series:SeriesFilterDropDown Host="{Binding DataContext, ElementName=Root}" />
 
                 <!-- Lieblinge (ADR-0072): Fotos mit gelernter Vorliebe aus der Nutzung — Zeile „Inhalt“ (in „Datei“ bräche sie bei 1280 DIP um) -->
                 <ToggleButton x:Name="LovedChip"

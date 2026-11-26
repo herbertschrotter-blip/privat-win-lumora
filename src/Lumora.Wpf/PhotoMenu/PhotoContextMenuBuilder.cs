@@ -62,6 +62,23 @@ public sealed record PhotoMenuHost
     /// <summary>Grund, warum „Zusammenfügen…“ gesperrt ist (gemischte Bibliotheken, nur Videos/Archive/fehlende, nicht verfügbar); null = frei.</summary>
     public string? MergeBlockedReason { get; init; }
 
+    /// <summary>Serie des Ziels (ADR-0078 Punkt 7/9, Abnahme Nr. 20, Stufe 2 Teil B); null = keine Serie.</summary>
+    public Lumora.Imaging.Series.SeriesMark? Series { get; init; }
+
+    /// <summary>„Bearbeiten ▸ Serie mit n Fotos zusammenfügen…“ (Ein-Klick); null = Eintrag „Zusammenfügen…“ wie ohne Serie.</summary>
+    public Action? MergeSeries { get; init; }
+
+    /// <summary>„Serie zeigen“ (Bedingung + Serien-Leiste).</summary>
+    public Action? ShowSeries { get; init; }
+
+    /// <summary>„Keine Serie“ bzw. „Wieder als Serie zeigen“.</summary>
+    public Action? DismissSeries { get; init; }
+
+    public Action? RestoreSeries { get; init; }
+
+    /// <summary>„Zur Serie hinzufügen ▸“ (Serien im Ordner des Ziels, beim Aufklappen gefüllt); null = Eintrag entfällt.</summary>
+    public Func<MenuItem, Task>? FillAddToSeries { get; init; }
+
     /// <summary>„Suchen ▸“: Ergebnis als Bedingung in der Galerie zeigen; null = kein „Suchen“.</summary>
     public Func<RelatedPhotos, Task>? ApplySearch { get; init; }
 
@@ -190,11 +207,44 @@ public static class PhotoContextMenuBuilder
         if (host.Merge is { } merge)
         {
             var blockedMerge = host.MergeBlockedReason;
-            Add(edit.Items, Lumora.Imaging.Merge.MergeTexts.MenuHeader(single ? 1 : ids.Count), SymbolRegular.ImageMultiple24,
-                blockedMerge is null ? merge : null,
-                toolTip: blockedMerge ?? Lumora.Imaging.Merge.MergeTexts.MenuToolTip,
-                keepDisabled: true);
+            // ein Foto einer angebotenen Serie: „Serie mit 26 Fotos zusammenfügen…“ (ADR-0078 Punkt 7, Stufe 2 Teil B)
+            if (single && host.Series is { IsOffered: true } offered && host.MergeSeries is { } mergeSeries)
+            {
+                Add(edit.Items, Lumora.SeriesUi.SeriesTexts.MenuMerge(offered.ItemCount), SymbolRegular.ImageMultiple24,
+                    blockedMerge is null ? mergeSeries : null,
+                    toolTip: blockedMerge ?? "Fenster „Zusammenfügen“ mit der ganzen Serie und dem Vorschlag — die Vorschau startet sofort",
+                    keepDisabled: true);
+            }
+            else
+            {
+                Add(edit.Items, Lumora.Imaging.Merge.MergeTexts.MenuHeader(single ? 1 : ids.Count), SymbolRegular.ImageMultiple24,
+                    blockedMerge is null ? merge : null,
+                    toolTip: blockedMerge ?? Lumora.Imaging.Merge.MergeTexts.MenuToolTip,
+                    keepDisabled: true);
+            }
         }
+
+        // Serien (ADR-0078 Abnahme Nr. 20, Stufe 2 Teil B): Serie zeigen, Keine Serie / wieder als Serie, Zur Serie hinzufügen ▸
+        if (single && host.Series is { } series)
+        {
+            Add(edit.Items, Lumora.SeriesUi.SeriesTexts.MenuShow, SymbolRegular.Stack24, host.ShowSeries,
+                toolTip: Lumora.SeriesUi.SeriesTexts.TileToolTip(series));
+            if (series.State == Domain.Enums.SeriesState.Dismissed)
+            {
+                Add(edit.Items, Lumora.SeriesUi.SeriesTexts.MenuRestore, SymbolRegular.ArrowUndo24, host.RestoreSeries);
+            }
+            else
+            {
+                Add(edit.Items, Lumora.SeriesUi.SeriesTexts.MenuDismiss, SymbolRegular.DismissCircle24, host.DismissSeries,
+                    toolTip: "Verwerfen — bleibt über jede neue Erkennung; im Flyout „Serien“ unter „Verworfene“ wieder herstellbar");
+            }
+        }
+
+        if (host.FillAddToSeries is { } fillAddToSeries)
+        {
+            Lazy(edit.Items, Lumora.SeriesUi.SeriesTexts.MenuAddTo, SymbolRegular.AddSquareMultiple24, fillAddToSeries);
+        }
+
         RemoveTrailingSeparators(edit.Items);
         if (edit.Items.Count == 0)
         {
@@ -511,11 +561,19 @@ public static class PhotoContextMenuBuilder
         Add(menu.Items, "Doppelte zeigen", SymbolRegular.DocumentCopy24, () => Search(host, () => actions.DuplicatesAsync(primary.FileId), "Noch kein Fingerabdruck für dieses Foto (Doppelte werden im Hintergrund berechnet)."));
         Add(menu.Items, "Gleiche Person(en)", SymbolRegular.People24, () => Search(host, () => actions.SamePersonsAsync(primary.FileId), "Auf diesem Foto ist keine Person bestätigt."));
 
-        // Zusammenfügen (ADR-0078 Punkt 9): bei einem Ergebnis „Quellen“, bei einer Quelle „Zusammengefügtes Ergebnis“
+        // Zusammenfügen (ADR-0078 Punkt 9): „Gleiche Serie“ (Stufe 2 Teil B), bei einem Ergebnis „Quellen“, bei einer Quelle
+        // „Zusammengefügtes Ergebnis“
+        var inSeries = actions.HasSeries && await actions.InSeriesAsync(primary.FileId).ConfigureAwait(true);
         var (isResult, isSource) = await actions.MergeRolesAsync(primary.FileId).ConfigureAwait(true);
-        if (isResult || isSource)
+        if (inSeries || isResult || isSource)
         {
             Separator(menu.Items);
+        }
+
+        if (inSeries)
+        {
+            Add(menu.Items, Lumora.SeriesUi.SeriesTexts.SearchSameSeries, SymbolRegular.Stack24,
+                () => Search(host, () => actions.SameSeriesAsync(primary.FileId, primary.Name), "Dieses Foto gehört zu keiner Serie (mehr)."));
         }
 
         if (isResult)

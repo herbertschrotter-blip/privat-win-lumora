@@ -80,7 +80,7 @@ internal sealed partial class SmokeScenario
             lightbox.ShowTourInGalleryCommand.Execute(null);
             await WaitUntilAsync(() => !_lightbox.IsOpen && _gallery.HasTourFilter, ShortWait, "zurück in der Galerie mit Filter „Tour“").ConfigureAwait(true);
             await WaitForGalleryAsync("Filter „Tour“ aus der Lightbox").ConfigureAwait(true);
-            Check(_gallery.TotalCount == entry.Tour.PhotoCount, $"Lightbox → Galerie: Filter „Tour“ mit {_gallery.TotalCount} Datei(en)");
+            Check(_gallery.TotalCount == entry!.Tour.PhotoCount, $"Lightbox → Galerie: Filter „Tour“ mit {_gallery.TotalCount} Datei(en)");
         }
         finally
         {

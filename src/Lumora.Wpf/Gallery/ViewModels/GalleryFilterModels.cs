@@ -37,6 +37,9 @@ public enum GalleryFilterConditionKind
 
     /// <summary>Tour einer verbundenen App (ADR-0073 Stufe 7, Mockup 24).</summary>
     Tour,
+
+    /// <summary>Serien bzw. eine geöffnete Serie (ADR-0078 Teil B).</summary>
+    Series,
 }
 
 /// <summary>

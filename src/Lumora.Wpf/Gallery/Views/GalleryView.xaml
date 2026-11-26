@@ -12,6 +12,7 @@
              xmlns:marks="clr-namespace:Lumora.Marks"
              xmlns:rows="clr-namespace:Lumora.Gallery.FolderRows"
              xmlns:tours="clr-namespace:Lumora.Gallery.Tours"
+             xmlns:series="clr-namespace:Lumora.SeriesUi"
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:GalleryViewModel, IsDesignTimeCreatable=False}"
              d:DesignWidth="1000"
@@ -120,8 +121,8 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- Medienbereich; Tooltip „Aufgenommen: …“ (ADR-0046) -->
-                <Grid Grid.Row="0" ClipToBounds="True" Background="Transparent" ToolTip="{Binding CaptureDateToolTip}">
+                <!-- Medienbereich; Tooltip „Aufgenommen: …“ (ADR-0046), darunter die Serie „Panorama · 26 Fotos“ (ADR-0078 Teil B) -->
+                <Grid Grid.Row="0" ClipToBounds="True" Background="Transparent" ToolTip="{Binding MediaToolTip}">
                     <!-- Platzhalter (Bild), solange kein Thumbnail da ist -->
                     <ui:SymbolIcon Symbol="Image24"
                                    FontSize="48"
@@ -137,6 +138,10 @@
                            HorizontalAlignment="Stretch"
                            VerticalAlignment="Stretch"
                            RenderOptions.BitmapScalingMode="HighQuality" />
+
+                    <!-- Serien-Rahmen je Art (ADR-0078 Abnahme Nr. 20): Farbe UND Strichart, innen im Bild — die Auswahl ist der
+                         Akzent-Rahmen außen um die ganze Kachel. Zeichen-Element ohne Automation-Peer (Kachel bleibt Blatt). -->
+                    <series:SeriesFrameVisual x:Name="SeriesFrameMark" Frame="{Binding SeriesFrame}" IsDimmed="{Binding IsSeriesMerged}" CornerRadius="5" />
 
                     <!-- Archiv (ADR-0022): Icon + Endung + Größe statt Vorschaubild -->
                     <Border Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
@@ -257,9 +262,34 @@
                     </StackPanel>
 
                     <!-- Marken über der Endung: „Panorama · aus n Fotos“ (ADR-0078) und „2 Fassungen“ (ADR-0071, Mockup 13) -->
-                    <StackPanel HorizontalAlignment="Left"
+                    <StackPanel HorizontalAlignment="Stretch"
                                 VerticalAlignment="Bottom"
-                                Margin="4,0,0,24">
+                                Margin="4,0,4,24">
+                    <!-- Titelkachel „eine Kachel je Serie“ (ADR-0078 Punkt 9, Abnahme Nr. 14): Art und Zahl, „neu“; Klick zeigt die Serie -->
+                    <Button Style="{StaticResource TileOverlayButton}"
+                            HorizontalAlignment="Left"
+                            Margin="0,0,0,3"
+                            Padding="0"
+                            Background="Transparent"
+                            MinWidth="0"
+                            MinHeight="0"
+                            ToolTip="{Binding SeriesToolTip}"
+                            AutomationProperties.Name="{Binding SeriesBadgeText}"
+                            Visibility="{Binding IsSeriesTile, Converter={StaticResource BoolToVis}}"
+                            Command="{Binding Path=(gc:GalleryListBox.TileHost).OpenSeriesTileCommand, RelativeSource={RelativeSource Self}}"
+                            CommandParameter="{Binding}">
+                        <Border Padding="7,1" CornerRadius="8" Background="#CC202020">
+                            <!-- schmale Kacheln: „neu“ bleibt sichtbar, der Text kürzt sich -->
+                            <DockPanel LastChildFill="True">
+                                <series:SeriesLegendSwatch DockPanel.Dock="Left" Frame="{Binding SeriesFrame}" Width="14" Height="10" Margin="0,0,5,0" />
+                                <Border DockPanel.Dock="Right" Margin="5,0,0,0" Padding="4,0" CornerRadius="6" Background="{DynamicResource AccentFillColorDefaultBrush}"
+                                        Visibility="{Binding IsSeriesNew, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="neu" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                                </Border>
+                                <TextBlock Text="{Binding SeriesBadgeText}" FontSize="10" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" />
+                            </DockPanel>
+                        </Border>
+                    </Button>
                     <!-- Ergebnis-Marke (ADR-0078 Punkt 9): Klick öffnet Ergebnis + Quellen in der Lightbox (Ergebnis zuerst) -->
                     <Button Style="{StaticResource TileOverlayButton}"
                             HorizontalAlignment="Left"
@@ -300,6 +330,25 @@
                         </Border>
                     </Button>
                     </StackPanel>
+
+                    <!-- Ein-Klick auf der Titelkachel (ADR-0078 Punkt 7/9): beim Darüberfahren, nur bei sicherem Panorama-Vorschlag -->
+                    <Button x:Name="QuickMergeButton"
+                            Style="{StaticResource TileOverlayButton}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Padding="10,4"
+                            Background="#D9202020"
+                            Opacity="0"
+                            Visibility="Collapsed"
+                            ToolTip="Fenster „Zusammenfügen“ mit dem Vorschlag öffnen — die Vorschau startet sofort"
+                            AutomationProperties.Name="{Binding QuickMergeText}"
+                            Command="{Binding Path=(gc:GalleryListBox.TileHost).QuickMergeTileCommand, RelativeSource={RelativeSource Self}}"
+                            CommandParameter="{Binding}">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="ImageMultiple24" FontSize="13" Foreground="White" Margin="0,0,6,0" />
+                            <TextBlock Text="{Binding QuickMergeText}" FontSize="11" FontWeight="SemiBold" Foreground="White" />
+                        </StackPanel>
+                    </Button>
 
                     <!-- Sterne unten rechts: Bewertung (sichtbar wenn gesetzt, sonst bei Hover) -->
                     <Border x:Name="StarsHost"
@@ -390,6 +439,21 @@
                 <DataTrigger Binding="{Binding IsSelected}" Value="True">
                     <Setter TargetName="Marks" Property="Padding" Value="24,0,0,0" />
                 </DataTrigger>
+                <!-- Serien (ADR-0078 Teil B): zusammengefügt = Rahmen gedämpft; „Serie anpassen“: herausgenommene gedimmt;
+                     Titelkachel mit sicherem Vorschlag: Ein-Klick-Knopf beim Darüberfahren -->
+                <DataTrigger Binding="{Binding IsSeriesExcluded}" Value="True">
+                    <Setter TargetName="Thumb" Property="Opacity" Value="0.35" />
+                </DataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsSeriesTile}" Value="True" />
+                        <Condition Binding="{Binding CanQuickMergeSeries}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="QuickMergeButton" Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+                <Trigger SourceName="Tile" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="QuickMergeButton" Property="Opacity" Value="1" />
+                </Trigger>
             </DataTemplate.Triggers>
         </DataTemplate>
 
@@ -416,6 +480,8 @@
                 <Grid ClipToBounds="True">
                     <Border CornerRadius="4" Background="{DynamicResource ControlFillColorSecondaryBrush}" />
                     <Image Source="{Binding Item.Thumbnail}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <!-- Serien-Rahmen je Art (ADR-0078 Abnahme Nr. 20, Teil B) -->
+                    <series:SeriesFrameVisual Frame="{Binding Item.SeriesFrame}" IsDimmed="{Binding Item.IsSeriesMerged}" CornerRadius="4" />
                     <Border x:Name="EdgeBadge"
                             Visibility="Collapsed"
                             HorizontalAlignment="Left"
@@ -641,8 +707,12 @@
         <!-- Kopfzeile (0.2.43, Mockup 06): Titel + Trefferzeile + Suche, Filterkarte, Sortier- und Ansichtsleiste -->
         <gc:GalleryToolbar x:Name="Toolbar" Grid.Row="0" Margin="0,0,0,8" IsEnabled="{Binding HasLibrary}" />
 
+        <!-- Serien-Leiste über einer geöffneten Serie (ADR-0078 Punkt 9, Mockup 28 Ansicht 3; Teil B) — Zeile 2 teilt sie mit der Tour-Leiste -->
+        <StackPanel Grid.Row="2">
+        <series:SeriesBar DataContext="{Binding Series}" Margin="0,0,0,8"
+                          Visibility="{Binding IsSeriesOpen, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
         <!-- Tour-Leiste (ADR-0073 Stufe 7, Mockup 24): nur mit Filter „Tour“ -->
-        <StackPanel Grid.Row="2" Margin="0,0,0,8" Visibility="{Binding HasTourFilter, Converter={StaticResource BoolToVis}}"
+        <StackPanel Margin="0,0,0,8" Visibility="{Binding HasTourFilter, Converter={StaticResource BoolToVis}}"
                     AutomationProperties.AutomationId="GalleryTourBar">
             <Border Padding="14,10" CornerRadius="8" BorderThickness="1"
                     Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
@@ -686,6 +756,7 @@
                 <TextBlock Grid.Column="2" Text="{Binding ActiveTourEndText}" FontSize="11" VerticalAlignment="Bottom" Margin="8,0,0,0"
                            Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
             </Grid>
+        </StackPanel>
         </StackPanel>
 
         <!-- Inhalt -->
@@ -880,6 +951,14 @@
                                    AutomationProperties.AutomationId="GalleryMergeAction"
                                    Command="{Binding MergeSelectionCommand}"
                                    Visibility="{Binding ShowMergeAction, Converter={StaticResource BoolToVis}}" />
+                        <!-- Stapel aus gewählten Serien-Kacheln (ADR-0078 Punkt 12, Teil B): nur bei „eine Kachel je Serie“ -->
+                        <ui:Button Appearance="Transparent" Content="{Binding SeriesBatchActionText}"
+                                   Icon="{ui:SymbolIcon Stack24}"
+                                   ToolTip="Die gewählten Serien nacheinander zusammenfügen — ohne Einzelvorschau, ein Vorgang mit Rückgängig für alle"
+                                   AutomationProperties.Name="Serien zusammenfügen"
+                                   AutomationProperties.AutomationId="GallerySeriesBatchAction"
+                                   Command="{Binding MergeSelectedSeriesCommand}"
+                                   Visibility="{Binding ShowSeriesBatchAction, Converter={StaticResource BoolToVis}}" />
 
                         <ui:Button Appearance="Transparent" Content="Favorit"
                                    Icon="{ui:SymbolIcon Heart24, Filled=True}"

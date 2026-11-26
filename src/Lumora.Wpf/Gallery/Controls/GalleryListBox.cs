@@ -236,12 +236,17 @@ public sealed class GalleryListBoxItem : ListBoxItem
             return base.GetNameCore();
         }
 
-        /// <summary>Personen und unbenannte Gesichter (0.2.39) als HelpText — die Kachel bleibt ein Blatt.</summary>
+        /// <summary>Personen und unbenannte Gesichter (0.2.39) sowie die Serie („Panorama · 26 Fotos“, ADR-0078 Teil B) als HelpText — die Kachel bleibt ein Blatt.</summary>
         protected override string GetHelpTextCore()
         {
-            if ((Owner as ListBoxItem)?.DataContext is ViewModels.GalleryItem item && item.Persons.AutomationText is { Length: > 0 } text)
+            if ((Owner as ListBoxItem)?.DataContext is ViewModels.GalleryItem item)
             {
-                return text;
+                var persons = item.Persons.AutomationText;
+                var series = item.SeriesToolTip;
+                if (persons is { Length: > 0 } || series is { Length: > 0 })
+                {
+                    return string.Join(" · ", new[] { persons, series }.Where(t => !string.IsNullOrEmpty(t)));
+                }
             }
 
             return base.GetHelpTextCore();

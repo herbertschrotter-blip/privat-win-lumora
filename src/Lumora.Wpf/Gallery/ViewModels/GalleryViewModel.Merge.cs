@@ -42,7 +42,11 @@ public sealed partial class GalleryViewModel
         }
 
         // gespeichertes Ergebnis: Marken der Seite nachtragen (die neue Datei bringt FilesChanged → Neuladen)
-        _messenger.Register<GalleryViewModel, MergeSavedMessage>(this, static (r, _) => r.RunOnUi(() => r.RefreshMergeMarksAsync()));
+        _messenger.Register<GalleryViewModel, MergeSavedMessage>(this, static (r, _) =>
+        {
+            r.RunOnUi(() => r.RefreshMergeMarksAsync());
+            r.OnMergeSavedForSeries(); // Serien: „zusammengefügt“ ist abgeleitet (GalleryViewModel.Series.cs, Teil B)
+        });
     }
 
     private void OnSelectionChangedForMerge()

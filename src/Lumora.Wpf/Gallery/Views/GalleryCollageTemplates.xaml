@@ -4,7 +4,8 @@
                     xmlns:vm="clr-namespace:Lumora.Gallery.ViewModels"
                     xmlns:conv="clr-namespace:Lumora.Gallery.Converters"
                     xmlns:gc="clr-namespace:Lumora.Gallery.Controls"
-                    xmlns:marks="clr-namespace:Lumora.Marks">
+                    xmlns:marks="clr-namespace:Lumora.Marks"
+                    xmlns:series="clr-namespace:Lumora.SeriesUi">
     <!--
         Collage-Kachel (ADR-0044, Mockup 06): das Bild füllt die Zelle des JustifiedTilePanel ohne Beschnitt (die Zelle hat
         sein Seitenverhältnis; nur extrem hohe/breite Bilder werden mittig beschnitten). Kein Namensfeld unter dem Bild:
@@ -50,6 +51,9 @@
                    HorizontalAlignment="Center"
                    VerticalAlignment="Center"
                    RenderOptions.BitmapScalingMode="HighQuality" />
+
+            <!-- Serien-Rahmen je Art (ADR-0078 Abnahme Nr. 20, Teil B): Zeichen-Element ohne Automation-Peer -->
+            <series:SeriesFrameVisual Frame="{Binding SeriesFrame}" IsDimmed="{Binding IsSeriesMerged}" CornerRadius="4" />
 
             <!-- Archiv (ADR-0022): 4:3-Zelle mit Icon + Endung + Größe -->
             <Border Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"

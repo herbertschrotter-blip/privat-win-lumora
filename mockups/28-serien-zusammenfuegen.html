@@ -16,6 +16,15 @@
    als Horizontstreifen oder 2 : 1, Zuschnitt „Gerade Kanten“ ohne gefülltes Pixel, Ablage neben dem ersten Einzelbild (eine
    Ebene höher als Einstellung), Sterne/Favorit und gemeinsame Tags; RAW/DNG, Größenwahl und Hochskalieren stehen auf
    „kommt später“.
+   Stufe-2-Ansichten nachgezogen beim Bau (0.5.53, Teil B): Ansichten 1–3 zeigen den farbigen Rahmen je Serien-Art auf allen
+   Kacheln einer Serie (Abnahme Nr. 20) statt Marke und Punkt — Farbe UND Strichart (Panorama blau durchgezogen, Belichtungsreihe
+   orange lang gestrichelt, Serienbild grün gepunktet, Fokusreihe violett Strich-Punkt, Intervall türkis kurz gestrichelt; das
+   Mockup nähert die Stricharten mit CSS-Rahmen an), gedämpft nach dem Zusammenfügen, Art und Zahl im Tooltip, Legende im Flyout;
+   Titelkachel bei „Eine Kachel je Serie“ mit Rahmen, Marke „Panorama · 26 Fotos“, „neu“ und Ein-Klick (kein Stapel-Rand);
+   Serien-Leiste ohne Probe-Vorschau (Stufe 3), Knöpfe in eigener Zeile; „Serie anpassen“ über die Auswahl (herausnehmen / wieder
+   aufnehmen, herausgenommene gedimmt) statt Haken auf jeder Kachel; Hinweis „nur in OneDrive“ in der Leiste. Ansicht 12: Stapel
+   mit voller Auflösung, Aufnahmeart je Gruppe umstellbar, „nebenbei“ weicht einer Vorschau mit Vorrang. Ansicht 15: Teil
+   „Serien erkennen“, „Quellen einklappen“ und „Stapel nebenbei ab“ gebaut.
    Umfang (17 Ansichten, oben umschaltbar; Zustände je Ansicht in der zweiten Zeile):
     1 Galerie mit Marken („Serie · n Fotos“ nur auf dem ersten Foto, Punkt auf den übrigen, Ergebnis-Marke „aus n Fotos“)
     2 Filter „Serien“ (Chip „Serien · 12 neu“, Flyout mit Arten/Zustand/Stand/Stapel, eine Kachel je Serie, Ein-Klick-Knopf)
@@ -51,6 +60,7 @@
   --brand-indigo:#5B5FC7; --brand-violet:#8B5CF6; --brand-coral:#F97362; --brand-amber:#F5A524;
   --inbox:#A8650F; --inbox-soft:rgba(245,165,36,0.18); --star:#F2B01E; --heart:#E5484D;
   --page-bg:#E4E4EA; --smoke:rgba(0,0,0,0.3);
+  --sr-pano:#0067C0; --sr-hdr:#D97300; --sr-burst:#108A4E; --sr-focus:#8A45C8; --sr-int:#00838F; --sr-dis:#8A8A8A;
 }
 body.dark {
   color-scheme:dark;
@@ -64,6 +74,7 @@ body.dark {
   --brand-indigo:#818CF8; --brand-violet:#A78BFA; --brand-coral:#FB8A7A; --brand-amber:#FBBF24;
   --inbox:#FBBF24; --inbox-soft:rgba(251,191,36,0.14); --star:#FBBF24; --heart:#FF6B6B;
   --page-bg:#121214; --smoke:rgba(0,0,0,0.55);
+  --sr-pano:#4CA8F5; --sr-hdr:#FFAE42; --sr-burst:#4CD38A; --sr-focus:#C39BFF; --sr-int:#3FD2DE; --sr-dis:#A0A0A0;
 }
 * { box-sizing:border-box; } html,body { margin:0; }
 body { background:var(--page-bg); color:var(--text-primary); font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif; font-size:14px; }
@@ -146,6 +157,18 @@ body.dark .chip .new { color:#111; }
 .tile .bg { position:absolute; inset:0; border-radius:inherit; overflow:hidden; }
 .tile.sel { outline:3px solid var(--accent); outline-offset:-3px; }
 .tile.dim .bg { opacity:.4; }
+/* Serien-Rahmen je Art (Abnahme Nr. 20, gebaut 0.5.53): innen im Bild, Farbe UND Strichart; Auswahl = Akzent-Rahmen außen */
+.fr::after { content:''; position:absolute; inset:0; border-radius:inherit; border:3px solid transparent; z-index:1; pointer-events:none; }
+.fr-pano::after { border-color:var(--sr-pano); border-style:solid; }
+.fr-hdr::after { border-color:var(--sr-hdr); border-style:dashed; }
+.fr-burst::after { border-color:var(--sr-burst); border-style:dotted; }
+.fr-focus::after { border-color:var(--sr-focus); border-style:double; border-width:4px; }
+.fr-int::after { border-color:var(--sr-int); border-style:dashed; border-width:2px; }
+.fr.merged::after { opacity:.4; }
+.swf { display:inline-block; width:18px; height:12px; border-radius:3px; border:2.5px solid; box-sizing:border-box; flex:none; }
+.swf.fr-pano { border-color:var(--sr-pano); } .swf.fr-hdr { border-color:var(--sr-hdr); border-style:dashed; } .swf.fr-burst { border-color:var(--sr-burst); border-style:dotted; }
+.swf.fr-focus { border-color:var(--sr-focus); border-style:double; border-width:4px; } .swf.fr-int { border-color:var(--sr-int); border-style:dashed; border-width:2px; }
+.swf::after { display:none; }
 .smk { position:absolute; top:6px; left:6px; height:20px; padding:0 8px 0 6px; border-radius:10px; background:rgba(0,0,0,.58); color:#fff; font-size:11px; font-weight:600; display:inline-flex; gap:5px; align-items:center; z-index:2; white-space:nowrap; }
 .smk .ok { width:14px; height:14px; border-radius:50%; background:#6CCB5F; color:#111; display:grid; place-items:center; font-family:'Segoe Fluent Icons'; font-size:8px; }
 .sdot { position:absolute; top:8px; left:8px; width:9px; height:9px; border-radius:50%; background:#fff; box-shadow:0 0 0 2px rgba(0,0,0,.45); z-index:2; }
@@ -563,13 +586,13 @@ const ghead=(crumb='')=>`<div class="ghead"><h1>Galerie</h1><div class="crumb">$
 const dayh=(t,s='')=>`<div class="dayh">${t}<small>${s}</small></div>`;
 function tile(o={}){
   const bg=o.scene||PH(o.i||0);
-  return `<div class="tile ${o.sel?'sel':''} ${o.dim?'dim':''}"${o.attr||''}><div class="bg"${o.f?` style="filter:${o.f}"`:''}>${bg}</div>
+  return `<div class="tile ${o.sel?'sel':''} ${o.dim?'dim':''} ${o.fr?`fr fr-${o.fr}`:''} ${o.frm?'merged':''}"${o.fr?` title="${o.ttl||''}"`:''}${o.attr||''}><div class="bg"${o.f?` style="filter:${o.f}"`:''}>${bg}</div>
     ${o.smk?`<span class="smk">${o.smk}</span>`:''}${o.dot?'<span class="sdot"></span>':''}${o.rmk?`<span class="rmk">${o.rmk}</span>`:''}
     ${o.pair?`<span class="pair">${o.pair}</span>`:''}${o.vlen?`<span class="vlen"><span class="ic s">&#xE714;</span>${o.vlen}</span>`:''}
     ${o.chk!==undefined?`<span class="tchk ${o.chk?'on':''}">&#xE73E;</span>`:''}${o.tip||''}</div>`;
 }
 function stile(o){
-  return `<div class="stile ${o.hov?'hov':''}"><div class="cv"><div class="bg">${o.cover}</div>
+  return `<div class="stile ${o.hov?'hov':''}"><div class="cv fr fr-${o.fr||'pano'}"><div class="bg">${o.cover}</div>
      ${o.neu?'<span class="neu">neu</span>':''}${o.cloud?`<span class="cloud"><span class="ic s">&#xE753;</span>${o.cloud}</span>`:''}
      ${o.hov?`<span class="oneclick"><span>${ki(o.k)}${o.btn}</span><span>▾</span></span>`:''}</div>
      <div class="meta"><b>${ki(o.k)}${o.t}</b>${o.n}</div></div>`;
@@ -694,19 +717,16 @@ function panoOpts(p,{hdrpano=false}={}){
 /* ---------- Ansichten ---------- */
 const V={};
 
-/* 1 Galerie mit Marken */
+/* 1 Galerie mit Rahmen (Abnahme Nr. 20, gebaut 0.5.53) */
 V.marks=()=>{
   const t=[dayh('Sa, 14. Juni 2025','Ordner „Ausflüge 2025“ (Beispiel) · 3 Serien, 1 Ergebnis')];
   t.push(tile({scene:scene({sun:true,clouds:true}),rmk:`${ki('pano')}Panorama · aus 26 Fotos`}));
   t.push(tile({i:0}),tile({i:2,pair:'2 Fassungen'}));
-  t.push(tile({scene:scene({f:'brightness(.45)'}),smk:`${ki('hdr')}Serie · 5 Fotos`}));
-  [.7,1,1.4,1.9].forEach((b,i)=>t.push(tile({scene:scene({f:`brightness(${b})`}),dot:true,tip:i===0?'<div class="tip" style="left:10px;top:24px">Teil einer Serie mit 5 Fotos<br><span class="muted">Belichtungsreihe · Marke auf dem ersten Foto</span></div>':''})));
-  t.push(dayh('So, 15. Juni 2025','Serie noch offen · Serie schon zusammengefügt'));
-  t.push(tile({scene:scene({cls:'w',x:0,y:.35}),smk:`${ki('pano')}Serie · 21 Fotos`}));
-  [1,2,3].forEach(i=>t.push(tile({scene:scene({cls:'w',x:i/20,y:.35}),dot:true})));
+  [.45,.7,1,1.4,1.9].forEach((b,i)=>t.push(tile({scene:scene({f:`brightness(${b})`}),fr:'hdr',ttl:'Belichtungsreihe · 5 Fotos · neu',tip:i===0?'<div class="tip" style="left:10px;top:24px">Aufgenommen: 14.06.2025 10:12<br>Belichtungsreihe · 5 Fotos · neu</div>':''})));
+  t.push(dayh('So, 15. Juni 2025','Serie noch offen · Serie schon zusammengefügt (Rahmen gedämpft)'));
+  [0,1,2,3].forEach(i=>t.push(tile({scene:scene({cls:'w',x:i/20,y:.35}),fr:'pano',ttl:'Panorama · 21 Fotos'})));
   t.push(tile({i:4,vlen:'0:12'}));
-  t.push(tile({scene:scene({cls:'night'}),smk:`${ki('stack')}Serie · 16 Fotos<span class="ok">&#xE73E;</span>`}));
-  [1,2,3,4,5].forEach(()=>t.push(tile({scene:scene({cls:'night'}),dot:true})));
+  [0,1,2,3,4,5].forEach(()=>t.push(tile({scene:scene({cls:'night'}),fr:'burst',frm:true,ttl:'Serienbild · 16 Fotos · schon zusammengefügt'})));
   t.push(tile({i:5}));
   return ghead('Bibliotheksordner › <b>Ausflüge 2025</b>')+fcard({cond:'<span class="cond"><span class="ic s">&#xE8B7;</span>Ordner: Ausflüge 2025 ✕</span>',count:'64 von 5 212 Dateien · 26 Quellen eingeklappt'})+`<div class="gal" style="--cols:6">${t.join('')}</div>`;
 };
@@ -715,15 +735,16 @@ V.filter=(s)=>{
   const fly = s==='fly' ? `<div class="flyout" style="right:24px;top:150px">
     <div class="hd">${ki('stack','l')}Serien<small>Erkennung aktuell</small></div>
     <div class="sec">Arten</div>
-    <div class="li"><span class="chk on">&#xE73E;</span>${ki('pano')}<span>Panorama</span><span class="n">110</span></div>
+    <div class="li"><span class="chk on">&#xE73E;</span><span class="swf fr-pano"></span><span>${ki('pano')} Panorama <small class="muted">blau, durchgezogen</small></span><span class="n">110</span></div>
     ${[['Kugel 360°',48],['Zylinder',43],['Perspektive',6],['Vertikal',3],['andere Bildzahl (Art aus Gimbal)',10]].map(([n,c])=>`<div class="li sub"><span class="chk on">&#xE73E;</span><span>${n}</span><span class="n">${c}</span></div>`).join('')}
-    <div class="li"><span class="chk">&#xE73E;</span>${ki('hdr')}<span>Belichtungsreihe</span><span class="n">14</span></div>
-    <div class="li"><span class="chk">&#xE73E;</span>${ki('stack')}<span>Serienbild</span><span class="n">37</span></div>
-    <div class="li"><span class="chk">&#xE73E;</span>${ki('focus')}<span>Fokusreihe</span><span class="n">2</span></div>
-    <div class="li"><span class="chk">&#xE73E;</span>${ki('interval')}<span>Intervall</span><span class="n">3</span></div>
+    <div class="li"><span class="chk">&#xE73E;</span><span class="swf fr-hdr"></span><span>${ki('hdr')} Belichtungsreihe <small class="muted">orange, lang gestrichelt</small></span><span class="n">14</span></div>
+    <div class="li"><span class="chk">&#xE73E;</span><span class="swf fr-burst"></span><span>${ki('stack')} Serienbild <small class="muted">grün, gepunktet</small></span><span class="n">37</span></div>
+    <div class="li"><span class="chk">&#xE73E;</span><span class="swf fr-focus"></span><span>${ki('focus')} Fokusreihe <small class="muted">violett, Strich-Punkt</small></span><span class="n">2</span></div>
+    <div class="li"><span class="chk">&#xE73E;</span><span class="swf fr-int"></span><span>${ki('interval')} Intervall <small class="muted">türkis, kurz gestrichelt</small></span><span class="n">3</span></div>
     <div class="li zero"><span class="chk">&#xE73E;</span>${ki('panohdr')}<span>Panorama-Belichtungsreihe</span><span class="n">0</span></div>
     <div class="sec">Zustand</div>
     <div class="seg2"><span class="chip sm">Neu · 12</span><span class="chip sm on">Offen</span><span class="chip sm">Alle</span><span class="chip sm">Zusammengefügt · 2</span><span class="chip sm">Verworfene · 1</span></div>
+    <div class="st" style="padding-top:0">Gedämpfter Rahmen = schon zusammengefügt · Art und Zahl im Tooltip jeder Kachel</div>
     <div class="li" style="grid-template-columns:1fr auto"><span>Eine Kachel je Serie</span><span class="sw on"></span></div>
     <div class="st"><span class="ic s">&#xE753;</span>3 Ordner nur in OneDrive — nur mit Katalogdaten erkannt, nichts heruntergeladen</div>
     <div class="ft"><button class="btn-std" data-go="batch">${ki('merge')}Alle 108 sichtbaren zusammenfügen…</button><span style="margin-left:auto">im Album speicherbar</span></div></div>` : '';
@@ -741,16 +762,17 @@ V.series=(s)=>{
      <div class="mi">${ki('interval')}<span>Zeitraffer <small>· kein gleichmäßiger Abstand</small></span><span class="k">eher nicht</span></div>
      <div class="mi">${ki('denoise')}<span>Entrauschen <small>· Kamera schwenkt</small></span><span class="k">eher nicht</span></div>
      <div class="msep"></div><div class="mi">${ki('merge')}<span>Alle Verfahren im Fenster…</span><span class="k"></span></div></div>` : '';
-  const tiles=Array.from({length:26},(_,i)=>tile({scene:droneScene(i),smk:i===0&&!adj?`${ki('pano')}Serie · 26 Fotos`:'',dot:i>0&&!adj,chk:adj?!(i===24||i===25):undefined,dim:adj&&(i===24||i===25)}));
+  const tiles=Array.from({length:26},(_,i)=>tile({scene:droneScene(i),fr:adj&&(i===24||i===25)?'':'pano',ttl:'Panorama · 26 Fotos',sel:adj&&(i===24||i===25),dim:adj&&(i===24||i===25)}));
   return ghead('Bibliotheksordner › Ausflüge 2025 › <b>Serie</b>')+fcard({cond:`<span class="cond">${ki('pano')}Serie: Panorama · 26 Fotos ✕</span>`,count:'26 von 5 212 Dateien'})
    +`<div class="serbar"><div class="sp">${ki('pano','l')}</div>
       <div><b>Panorama · Kugel 360° · 26 Fotos</b>
        <div class="facts"><span>Sa, 14.06.2025 · 10:42:05–10:42:56 (51 s)</span><span>Drohne (DJI)</span><span>Sicherheit hoch</span></div>
        <div class="rchips"><span class="rchip">DJI-Panorama-Ordner</span><span class="rchip">Gimbal 8 × 3 + 2</span><span class="rchip">Gier 360°</span><span class="rchip">gleiche Kamera</span><span class="rchip">Überlappung ≈ 35 %</span></div></div>
-      <div class="probe">${scene({sun:true,clouds:true})}<small>Probe-Vorschau</small></div>
+      <div></div>
       <div class="acts"><span class="split-acc"><button class="btn-acc" data-go="pano:kugel">${ki('pano')}Panorama 360° zusammenfügen</button><button class="btn-acc" data-go="series:drop">▾</button>${drop}</span>
        <button class="btn-std">Alle auswählen</button><button class="btn-std ${adj?'on':''}" data-go="series:adjust">Serie anpassen</button><button class="btn-std">Keine Serie</button></div></div>`
-   +(adj?`<div class="hintbar"><span class="ic s">&#xE70F;</span><span><b>Serie anpassen:</b> Haken entfernen nimmt ein Foto heraus (2 herausgenommen). Fotos von außerhalb: auswählen › Rechtsklick › Bearbeiten › Zur Serie hinzufügen ▸. Bleibt beim erneuten Erkennen gemerkt.</span><span class="sp"></span><button class="btn-acc" data-go="series:open">Fertig</button></div>`:'')
+   +(adj?`<div class="hintbar"><span class="ic s">&#xE70F;</span><span><b>Serie anpassen:</b> ausgewählte Fotos herausnehmen bzw. wieder aufnehmen (2 herausgenommen, gedimmt). Fotos von außerhalb: auswählen › Rechtsklick › Bearbeiten › Zur Serie hinzufügen ▸. Bleibt beim erneuten Erkennen gemerkt.</span><span class="sp"></span><button class="btn-std">Ausgewählte herausnehmen</button><button class="btn-std">Wieder aufnehmen</button><button class="btn-acc" data-go="series:open">Fertig</button></div>`:'')
+   +(s==='cloud'?`<div class="hintbar"><span class="ic s">&#xE753;</span><span>5 von 26 Fotos liegen nur in OneDrive. Lumora lädt nichts von selbst herunter — beim Zusammenfügen fragt das Fenster vorher („Herunterladen und fortfahren“ oder „Ohne diese Fotos“).</span></div>`:'')
    +`<div class="gal" style="--cols:8;gap:6px">${tiles.join('')}</div>`;
 };
 /* 4 Rechtsklick */
@@ -1068,12 +1090,13 @@ V.batch=()=>ghead()+fcard({serOn:true,cond:`<span class="cond">${ki('stack')}Ser
   +`<div class="gal" style="--cols:4;gap:10px 14px">${seriesTiles(false)}</div>`
   +`<div class="smoke"><div class="dlg" style="width:660px"><div class="in"><h2>48 Panoramen zusammenfügen</h2>
     <table class="tbl"><tr><th>Gruppe</th><th>Verfahren</th><th>Aufnahmeart</th><th>Größe</th></tr>
-      <tr><td><b>48 Serien</b> · je 26 Fotos</td><td>Panorama</td><td><span class="dd">Kugel 360° (Vorschlag)</span></td><td><span class="dd">16K · 134 MP</span></td></tr></table>
+      <tr><td><b>48 Serien</b> · je 26 Fotos</td><td>Panorama</td><td><span class="dd">Kugel 360° (Vorschlag)</span></td><td>volle Auflösung</td></tr></table>
     <div class="est"><b>Zeit</b> ≈ 2 h 30 min mit Vorrang · ≈ 5 h nebenbei &nbsp;·&nbsp; <b>Platz</b> ≈ 2,2 GB &nbsp;·&nbsp; <b>Arbeitsspeicher</b> ≈ 5 GB je Lauf<br>Ablage je Serie neben dem ersten Einzelbild · gemeinsame Tags übernehmen</div>
     <div class="hint warn"><span class="ic s">&#xE7BA;</span><span><b>Ohne Einzelvorschau.</b> Unsichere Ergebnisse (Quellen nicht eingebunden, zu wenig Überlappung) werden nicht gespeichert, sondern unter „Details“ zum einzelnen Öffnen genannt. Jedes Ergebnis wird sofort gespeichert und ist einzeln rückgängig.</span></div>
     <div class="hint info"><span class="ic s">&#xE753;</span><span>3 Serien liegen nur in OneDrive (≈ 1,1 GB). <span class="chk" style="vertical-align:-3px"></span> herunterladen — sonst werden sie übersprungen.</span></div>
     <div><div class="radio-row"><span class="radio on"></span><div>Nebenbei<small>halbe Kerne, Hintergrund läuft weiter — Standard ab 3 Serien</small></div></div>
-      <div class="radio-row"><span class="radio"></span><div>Mit Vorrang<small>schneller; Galerie und Lightbox werden langsamer</small></div></div></div></div>
+      <div class="radio-row"><span class="radio"></span><div>Mit Vorrang<small>schneller; Galerie und Lightbox werden langsamer</small></div></div>
+      <div class="muted" style="margin-top:6px">Nebenbei weicht einer Vorschau mit Vorrang aus — auch mitten im Ausrichten (die Serie beginnt danach neu); ein Speichern läuft immer zu Ende.</div></div></div>
     <div class="ft"><span class="l">Ein Vorgang in der Aktivitäts-Anzeige, mit Pause</span><button class="btn-std">Abbrechen</button><button class="btn-acc" data-go="act:save">48 Panoramen zusammenfügen</button></div></div></div>`;
 
 /* 13 Aktivitäten — Galerie dahinter ohne Serien-Filter (die Zahlen der Serien stehen in Ansicht 2) */
@@ -1131,9 +1154,9 @@ V.set=()=>`<div class="phead"><h1>Einstellungen</h1></div>
    <div class="srow" style="grid-template-columns:1fr"><div><b>Kugel 360° vorausgewählt als</b><div class="radio-row"><span class="radio on"></span>Horizontstreifen (wie die bisherigen Photoshop-Panoramen)</div><div class="radio-row" style="padding-top:0"><span class="radio"></span>2 : 1 · Rundum-Bild mit gefülltem Zenit/Nadir</div></div></div>
    <div class="srow"><div><b>Größe</b><small>volle Auflösung · reicht der Arbeitsspeicher nicht (frei − 1,5 GB) oder käme eine Kante über 65 500 px, die größte passende Stufe</small></div><span class="dd">Volle Auflösung</span></div>
    <div class="srow"><div><b>Rechen-Prozess (OpenCV)</b><small>eigener Prozess — stürzt er ab, läuft Lumora weiter</small></div><span class="state s-ok">geladen</span></div></section>
-  <section class="card" style="opacity:.6"><h2>${ki('stack','l')}Serien erkennen <span class="muted" style="font-size:11px;font-weight:400">kommt mit Stufe 2</span></h2>
+  <section class="card"><h2>${ki('stack','l')}Serien erkennen <span class="muted" style="font-size:11px;font-weight:400">Stufe 2 · gebaut</span></h2>
    <div class="srow"><div><b>Serien erkennen</b><small>still im Hintergrund · wartet, sobald du auf etwas wartest · Datei-Spur Vorrang 3 (nach Datum/Orte, Doppelten, Foto-Güte; vor Prüfsummen und Vorschaubildern auf Vorrat) · lädt nie aus OneDrive herunter</small></div><span class="sw on"></span></div>
-   <div class="srow" style="grid-template-columns:1fr"><div><b>Arten</b><div class="kinds" style="margin-top:6px">${[['pano','Panorama'],['hdr','Belichtungsreihe'],['stack','Serienbild'],['focus','Fokusreihe'],['interval','Intervall'],['panohdr','Panorama-Belichtungsreihe']].map(([k,n])=>`<label><span class="chk on">&#xE73E;</span>${ki(k)}${n}</label>`).join('')}</div></div></div>
+   <div class="srow" style="grid-template-columns:1fr"><div><b>Arten</b><div class="kinds" style="margin-top:6px">${[['pano','Panorama','pano'],['hdr','Belichtungsreihe','hdr'],['stack','Serienbild','burst'],['focus','Fokusreihe','focus'],['interval','Intervall','int'],['panohdr','Panorama-Belichtungsreihe','pano']].map(([k,n,f])=>`<label><span class="chk on">&#xE73E;</span><span class="swf fr-${f}"></span>${ki(k)}${n}</label>`).join('')}</div></div></div>
    <div class="srow"><div><b>Zeitlücke Serienbild</b><small>höchster Abstand zwischen zwei Fotos</small></div><span class="inp">2 s</span></div>
    <div class="srow"><div><b>Zeitlücke Panorama</b><small>Handserien; DJI-Panorama-Ordner zählen immer</small></div><span class="inp">15 s</span></div>
    <div class="srow"><div><b>Mindestens</b></div><span class="inp">3 Fotos</span></div>
@@ -1155,7 +1178,7 @@ V.set=()=>`<div class="phead"><h1>Einstellungen</h1></div>
    <div class="srow" style="opacity:.6"><div><b>TIFF 16 bit bei RAW-Quellen</b><small>kommt mit Stufe 3</small></div><span class="sw"></span></div>
    <div class="srow"><div><b>Gemeinsame Tags übernehmen</b></div><span class="sw on"></span></div>
    <div class="srow"><div><b>Sterne und Favorit übernehmen</b><small>höchste Sternezahl der Quellen; Favorit, wenn eine Quelle Favorit ist</small></div><span class="sw on"></span></div>
-   <div class="srow" style="opacity:.6"><div><b>Quellen zusammengefügter Serien einklappen</b><small>kommt mit Stufe 2 · nur, wenn das Ergebnis im Bereich liegt</small></div><span class="sw on"></span></div></section>
+   <div class="srow"><div><b>Quellen zusammengefügter Serien einklappen</b><small>nur, wenn das Ergebnis im Bereich liegt · der Filter „Serien“ zeigt die Quellen immer</small></div><span class="sw on"></span></div></section>
   <section class="card"><h2><span class="ic">&#xE9D9;</span>Rechnen</h2>
    <div class="srow"><div><b>Stapel nebenbei ab</b><small>halbe Kerne, Hintergrund läuft weiter</small></div><span class="inp">3 Serien</span></div>
    <div class="muted">Vorrang nur, solange das Fenster eine Vorschau rechnet oder speichert (danach 2 s Nachlauf); der Hintergrund wartet so lange. Ein offenes Fenster, das nichts rechnet, hält den Hintergrund nicht an.</div></section>
@@ -1203,8 +1226,8 @@ V.hidden=()=>ghead('Privat')+fcard({serOn:true,neu:'3',cond:`<span class="cond">
 
 /* ---------- Ansichten-Liste, Zustände, Erläuterungen ---------- */
 const VIEWS=[
- ['g','marks','1 Marken',null],['g','filter','2 Filter „Serien“',[['fly','Flyout offen'],['grid','nur Kacheln']]],
- ['g','series','3 Geöffnete Serie',[['open','Serien-Leiste'],['drop','Verfahren ▾'],['adjust','Serie anpassen']]],
+ ['g','marks','1 Rahmen',null],['g','filter','2 Filter „Serien“',[['fly','Flyout offen'],['grid','nur Kacheln']]],
+ ['g','series','3 Geöffnete Serie',[['open','Serien-Leiste'],['drop','Verfahren ▾'],['adjust','Serie anpassen'],['cloud','Nur in OneDrive']]],
  ['g','menu','4 Rechtsklick',[['multi','Mehrere Fotos'],['series','Foto einer Serie'],['mark','Marke'],['search','Suchen ▸'],['list','Liste'],['lb','Lightbox'],['nb','Lightbox → Fenster'],['album','Aus einem Album'],['off','Gesperrt']]],
  ['w','pano','5 Panorama',[['auto','Automatisch'],['kugel','Kugel 360°'],['zyl','Zylinder'],['persp','Perspektive'],['vert','Vertikal'],['shift','Nur verschieben'],['s1','Stufe 1'],['hdrpano','HDR-Panorama']]],
  ['w','hdr','6 Belichtungsreihe',[['nat','Natürlich'],['strong','Kräftig']]],
@@ -1217,9 +1240,9 @@ const VIEWS=[
  ['x','hidden','17 Versteckt',[['gal','Galerie'],['done','Fertig']]]];
 const WIN={pano:panoWin,hdr:hdrWin,burst:burstWin,focus:focusWin,group:groupWin,tl:tlWin,save:saveWin,hint:hintWin};
 const CAP={
- marks:'<b>Ansicht 1 · Galerie mit Marken</b> (ADR-0078 Punkt 9). Die Marke „Serie · n Fotos“ mit Art-Symbol sitzt nur auf dem <b>ersten</b> Foto einer Serie, die übrigen tragen einen Punkt mit Tooltip. Klick auf die Marke öffnet die Serie (Ansicht 3), Rechtsklick auf die Marke siehe Ansicht 4 › Marke. Nach dem Zusammenfügen trägt die Marke ein Häkchen. Die <b>Ergebnis-Marke</b> „Panorama · aus 26 Fotos“ öffnet Ergebnis und Quellen in der Lightbox (Ansicht 14); die 26 Quellen sind eingeklappt, weil das Ergebnis im Bereich liegt (Einstellung, Standard an). Marken kommen je Seite gebündelt wie „2 Fassungen“, Kacheln bleiben Automation-Blätter. Unten rechts läuft die Erkennung still im Hintergrund-Planer (Punkt 4: Datei-Spur Vorrang 3, dahinter Prüfsummen 4 und Vorschaubilder auf Vorrat 5; wartet, sobald du auf etwas wartest).',
- filter:'<b>Ansicht 2 · Filter „Serien“</b> (Punkt 9). Chip „Serien · 12 neu“ in der Zeile „Inhalt“ neben „Doppelte“, mit allen Filtern kombinierbar (ADR-0041). Flyout: Arten mit Zahlen (Panorama 110 nach Aufnahmeart: 48 Kugel, 43 Zylinder, 6 Perspektive, 3 Vertikal, 10 andere), Zustand Neu | Offen | Alle | Zusammengefügt | Verworfene — 2 Panoramen sind schon zusammengefügt, also zeigt „Panoramen, offen“ <b>108 Serien</b>; „Eine Kachel je Serie“, Stand der Erkennung (OneDrive-Platzhalter nur mit Katalogdaten, nie heruntergeladen) und der Stapel „Alle 108 sichtbaren zusammenfügen…“ (Ansicht 12). Eine Kachel je Serie: Titelbild mit Stapel-Rand, Art, Zahl, Dauer, „neu“; beim Darüberfahren der <b>Ein-Klick-Knopf</b> — öffnet das Fenster mit vorausgewähltem Verfahren und vorausgewählter Art, die Vorschau startet sofort. Serien mit Sicherheit 0,5–0,7 zeigen keinen Ein-Klick-Knopf. <b>Offen bei der Abnahme:</b> Klick auf die Kachel-Marke zeigt die Serie (Entwurf) oder öffnet gleich das Fenster?',
- series:'<b>Ansicht 3 · Geöffnete Serie</b> (Punkt 9) — das „Aufklappen“: Klick oder Enter öffnet die Serie als Bedingung „Serie: …“ plus <b>Serien-Leiste</b> (verträglich mit der virtualisierten, seitenweisen Galerie). Leiste: Art, Titel, Zeitspanne, Kamera, Gründe als Chips, Probe-Vorschau (Stufe 3), [Panorama 360° zusammenfügen ▾] mit den übrigen Verfahren „passt“/„eher nicht“, Alle auswählen, Serie anpassen, Keine Serie. Beim Öffnen gilt die Serie als gesehen, der Zähler am Chip sinkt. <b>Serie anpassen:</b> Haken entfernen nimmt ein Foto heraus, „Zur Serie hinzufügen ▸“ holt gewählte Fotos dazu; „Keine Serie“ verwirft (im Flyout unter „Verworfene“ wieder herstellbar). Der Benutzerzustand bleibt beim erneuten Erkennen.',
+ marks:'<b>Ansicht 1 · Galerie mit Rahmen</b> (ADR-0078 Punkt 9, Abnahme Nr. 20, gebaut 0.5.53). Jede Kachel einer Serie trägt einen <b>Rahmen in der Farbe und Strichart ihrer Art</b> (Panorama blau durchgezogen, Belichtungsreihe orange gestrichelt, Serienbild grün gepunktet, Fokusreihe violett, Intervall türkis) — innen im Bild, die Auswahl bleibt der Akzent-Rahmen außen. Art und Zahl stehen im Tooltip („Belichtungsreihe · 5 Fotos · neu“); nach dem Zusammenfügen ist der Rahmen gedämpft. Serie zeigen, Serie mit n Fotos zusammenfügen… und Keine Serie im Rechtsklick (Ansicht 4). Bis 0.5.52 zeigte das Mockup hier Marke und Punkt. Die <b>Ergebnis-Marke</b> „Panorama · aus 26 Fotos“ öffnet Ergebnis und Quellen in der Lightbox (Ansicht 14); die 26 Quellen sind eingeklappt, weil das Ergebnis im Bereich liegt (Einstellung, Standard an). Marken kommen je Seite gebündelt wie „2 Fassungen“, Kacheln bleiben Automation-Blätter. Unten rechts läuft die Erkennung still im Hintergrund-Planer (Punkt 4: Datei-Spur Vorrang 3, dahinter Prüfsummen 4 und Vorschaubilder auf Vorrat 5; wartet, sobald du auf etwas wartest).',
+ filter:'<b>Ansicht 2 · Filter „Serien“</b> (Punkt 9). Chip „Serien · 12 neu“ in der Zeile „Inhalt“ neben „Doppelte“, mit allen Filtern kombinierbar (ADR-0041). Flyout: Arten mit Zahlen (Panorama 110 nach Aufnahmeart: 48 Kugel, 43 Zylinder, 6 Perspektive, 3 Vertikal, 10 andere), Zustand Neu | Offen | Alle | Zusammengefügt | Verworfene — 2 Panoramen sind schon zusammengefügt, also zeigt „Panoramen, offen“ <b>108 Serien</b>; „Eine Kachel je Serie“, Stand der Erkennung (OneDrive-Platzhalter nur mit Katalogdaten, nie heruntergeladen) und der Stapel „Alle 108 sichtbaren zusammenfügen…“ (Ansicht 12). Eine Kachel je Serie: Titelbild mit dem Rahmen der Art (gebaut ohne Stapel-Rand: Marke „Panorama · Kugel 360° · 26 Fotos“ und „neu“ in der Kachel), Legende im Flyout; beim Darüberfahren der <b>Ein-Klick-Knopf</b> — öffnet das Fenster mit vorausgewähltem Verfahren und vorausgewählter Art, die Vorschau startet sofort. Serien mit Sicherheit 0,5–0,7 zeigen keinen Ein-Klick-Knopf. <b>Offen bei der Abnahme:</b> Klick auf die Kachel-Marke zeigt die Serie (Entwurf) oder öffnet gleich das Fenster?',
+ series:'<b>Ansicht 3 · Geöffnete Serie</b> (Punkt 9) — das „Aufklappen“: Klick oder Enter öffnet die Serie als Bedingung „Serie: …“ plus <b>Serien-Leiste</b> (verträglich mit der virtualisierten, seitenweisen Galerie). Leiste: Art, Titel, Zeitspanne, Kamera, Gründe als Chips, [Panorama 360° zusammenfügen ▾] mit den übrigen Aufnahmearten und „Alle Verfahren im Fenster…“, Alle auswählen, Serie anpassen, Keine Serie (Probe-Vorschau kommt mit Stufe 3). Fotos nur in OneDrive: Hinweis, nie ein Download (Zustand „Nur in OneDrive“). Beim Öffnen gilt die Serie als gesehen, der Zähler am Chip sinkt. <b>Serie anpassen</b> (gebaut über die Auswahl statt Haken je Kachel): ausgewählte herausnehmen bzw. wieder aufnehmen, herausgenommene gedimmt; „Zur Serie hinzufügen ▸“ holt gewählte Fotos dazu; „Keine Serie“ verwirft (im Flyout unter „Verworfene“ wieder herstellbar). Der Benutzerzustand bleibt beim erneuten Erkennen.',
  menu:'<b>Ansicht 4 · Rechtsklick</b> (Punkte 7 und 8) im gemeinsamen Foto-Menü (<span class="mono">PhotoContextMenuBuilder</span>, heute gebaut in Galerie-Kachel, Listenzeile und Lightbox) unter „Bearbeiten ▸“ direkt nach „Foto verbessern…“ bzw. „5 Fotos verbessern…“: ab 2 Fotos „5 Fotos zusammenfügen…“, bei einem Foto einer Serie „Serie mit 26 Fotos zusammenfügen…“, dazu die Aktionsleiste ab 2 gewählten Fotos. Bei Mehrfachauswahl fehlen wie im Code Öffnen, Personen, Titelbild, Suchen und Eigenschaften. Rechtsklick auf die <b>Marke</b>: Serie zusammenfügen, Fotos der Serie zeigen, Keine Serie. <b>Suchen ▸</b> „Gleiche Serie“, bei einer Quelle „Zusammengefügtes Ergebnis“, bei einem Ergebnis „Quellen“. <b>Liste</b>: dasselbe Menü in der Listenansicht. <b>Lightbox</b>: dasselbe Menü (ohne Öffnen und Suchen, Diashow „S“), bei einem Foto ohne Serie „Zusammenfügen…“ — auch wenn die Lightbox aus einer <b>Story</b> geöffnet wurde; die Story-Seite selbst hat das Menü nicht (Ausblick). <b>Lightbox → Fenster</b>: das Fenster zeigt die Zeit-Nachbarn (gleicher Ordner, gleiche Kamera, ± 2 min) im Filmstreifen, noch nicht angehakt; erst ab 2 Haken gibt es Verfahren und Vorschau. <b>Aus einem Album:</b> ein eigenes Album ist eine gefilterte Galerie, also dieselben Wege; das Fenster setzt dann im Fuß „auch ins Album „…““ (Ansicht 11); bei intelligenten Alben gibt es den Haken nicht. <b>Gesperrt</b> mit Tooltip: gemischte Bibliotheken, nur Videos, Archiv-Einträge, fehlende Dateien, OpenCV nicht geladen. Kein eigenes Tastenkürzel in Stufe 1 (Strg+M ist „In die Bibliothek…“).',
  pano:'<b>Ansicht 5 · Fenster „Zusammenfügen“ · Panorama</b> (Punkte 6 und 8). Eigenes, nicht modales Fenster: links die neun Verfahren mit „passt“/„eher nicht“ und Grund, der Vorschlag hervorgehoben, darunter „Warum dieser Vorschlag“ (Belege aus Ordner, Gimbal-XMP, Zeit, Kamera, Überlappung). Mitte die Vorschau (≈ 4–6 MP aus Vorschaubildern) mit Zuschnitt-Rahmen, schraffierten Lücken und Überlagerung „Nähte“, unten der Filmstreifen der Quellen mit Rolle („R2 · 45°“). Rechts die <b>Aufnahmearten wie in Photoshop</b> als Kacheln mit Skizze: Automatisch, Kugel 360° (2 : 1, Lücken füllen, GPano), Zylinder, Perspektive, Vertikal, Nur verschieben — umschalten rechnet nur die Projektion neu. Kugel 360° als Horizontstreifen oder 2 : 1, Zuschnitt (Gerade Kanten ohne gefülltes Pixel), Belichtung, <b>Farbe kräftiger</b> 0–150 % mit Aus und Standard 100, Größe (volle Auflösung, sonst die größte passende Stufe mit Grund); Quelle RAW/DNG und Größenwahl kommen mit Stufe 3, „Danach hochskalieren“ mit Stufe 4. Zustand <b>Stufe 1</b>: nur Panorama aktiv, Rest „kommt später“ (gebaut 0.5.47). <b>HDR-Panorama</b>: Gruppen „26 Positionen × 3 Belichtungen“, HDR- und Panorama-Optionen. Werkzeug hinter der Vorschau: offen bis Spike 20.',
  hdr:'<b>Ansicht 6 · Belichtungsreihe (HDR)</b> (Punkte 5 und 15). Vorher/Nachher-Regler gegen die mittlere Belichtung (wie die Verbessern-Bühne), Überlagerung „Geister“. Stil Natürlich (Exposure Fusion) oder Kräftig (HDR + Tonung), Ausrichten aus der Hand/Stativ, Geister entfernen mit Bezugsbild. <b>Danach hochskalieren</b> mit dem Modell aus „Foto verbessern“: 12 MP → 48 MP (2×), 4× ausgegraut (nur bis 4 MP); Grenzen 64 MP, Ladekante 10 000 px, JPEG 65 535 px. Es entsteht eine Datei.',

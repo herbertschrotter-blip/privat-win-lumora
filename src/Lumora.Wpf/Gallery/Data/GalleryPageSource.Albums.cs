@@ -54,6 +54,7 @@ public sealed partial class GalleryPageSource
         }
 
         clause += VariantClause(query); // „beste Fassung zeigen“ (ADR-0071, GalleryPageSource.Variants.cs)
+        clause += CollapseSourcesClause(conn, query, folder); // „Quellen einklappen“ (ADR-0078 Teil B, GalleryPageSource.Series.cs)
         return folder with { Clause = clause };
     }
 

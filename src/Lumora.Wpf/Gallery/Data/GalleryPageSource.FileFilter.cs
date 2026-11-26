@@ -68,6 +68,7 @@ public sealed partial class GalleryPageSource
 
         parts.AddRange(BuildPlaceClauses(filter)); // Ort und Kartenausschnitt (ADR-0050, GalleryPageSource.Places.cs)
         parts.AddRange(BuildDuplicateClauses(filter)); // nur Doppelte (ADR-0053, GalleryPageSource.Duplicates.cs)
+        parts.AddRange(BuildSeriesClauses(filter)); // Serien bzw. geöffnete Serie (ADR-0078 Teil B, GalleryPageSource.Series.cs)
         if (filter.LovedOnly)
         {
             // „Lieblinge“ (ADR-0072): kleine Menge aus FileUsageDays, leer bei „Nutzung lernen“ aus

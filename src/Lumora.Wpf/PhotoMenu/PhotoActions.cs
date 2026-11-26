@@ -63,6 +63,7 @@ public sealed class PhotoActions
     private readonly Gallery.Places.PlaceActions? _places;
     private readonly Albums.AlbumActions? _albums;
     private readonly Lumora.Services.Merge.IMergedPhotoStore? _mergedPhotos;
+    private readonly Lumora.Imaging.Series.ISeriesService? _series;
 
     public PhotoActions(
         IDialogService dialogs,
@@ -84,9 +85,11 @@ public sealed class PhotoActions
         Gallery.CaptureDates.CaptureDateActions? captureDates = null,
         Gallery.Places.PlaceActions? places = null,
         Albums.AlbumActions? albums = null,
-        Lumora.Services.Merge.IMergedPhotoStore? mergedPhotos = null)
+        Lumora.Services.Merge.IMergedPhotoStore? mergedPhotos = null,
+        Lumora.Imaging.Series.ISeriesService? series = null)
     {
         _mergedPhotos = mergedPhotos;
+        _series = series;
         _captureDates = captureDates;
         _places = places;
         _albums = albums;
@@ -768,5 +771,40 @@ public sealed class PhotoActions
 
         var results = await _mergedPhotos.GetResultsOfSourceAsync(fileId).ConfigureAwait(true);
         return results.Count == 0 ? null : new RelatedPhotos(Lumora.Imaging.Merge.MergeTexts.ResultsLabel(name), [fileId, .. results]);
+    }
+
+    // ---- Suchen ▸ Gleiche Serie (ADR-0078 Punkt 9, Stufe 2 Teil B) ------------------------------------------------------
+
+    public bool HasSeries => _series is not null;
+
+    /// <summary>Gehört die Datei (nicht herausgenommen) zu einer Serie?</summary>
+    public async Task<bool> InSeriesAsync(int fileId)
+    {
+        if (_series is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return (await _series.GetMarksAsync([fileId]).ConfigureAwait(true)).ContainsKey(fileId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Serie von {FileId} nicht lesbar", fileId);
+            return false;
+        }
+    }
+
+    /// <summary>„Suchen ▸ Gleiche Serie“: die Fotos der Serie dieser Datei (erste zuerst).</summary>
+    public async Task<RelatedPhotos?> SameSeriesAsync(int fileId, string name)
+    {
+        if (_series is null)
+        {
+            return null;
+        }
+
+        var ids = await _series.GetSameSeriesAsync(fileId).ConfigureAwait(true);
+        return ids.Count == 0 ? null : new RelatedPhotos(Lumora.SeriesUi.SeriesTexts.SameSeriesLabel(name), ids);
     }
 }

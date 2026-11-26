@@ -111,6 +111,7 @@ public partial class GalleryView
     {
         var multi = ids.Count > 1;
         var cloud = _viewModel.HasCloudFilesIn(ids); // OneDrive (ADR-0077): „Immer behalten“ / „Speicherplatz freigeben“
+        var series = _viewModel.HasSeries ? _viewModel.SeriesMarkOf(target) : null; // Serien (ADR-0078 Stufe 2 Teil B)
         return new PhotoMenuHost
         {
             Owner = ResolveOwnerWindow,
@@ -131,6 +132,12 @@ public partial class GalleryView
             Enhance = _viewModel.HasEnhance ? () => _ = _viewModel.EnhanceFromMenuAsync(target, ids) : null, // ADR-0071
             Merge = _viewModel.HasMerge ? () => _ = _viewModel.MergeFromMenuAsync(target, ids) : null, // ADR-0078
             MergeBlockedReason = _viewModel.HasMerge ? _viewModel.MergeBlockReason(target, ids) : null,
+            Series = series, // Serien (ADR-0078 Stufe 2 Teil B, GalleryViewModel.Series.cs)
+            MergeSeries = series is { IsOffered: true } && _viewModel.HasMerge ? () => _ = _viewModel.MergeSeriesFromMenuAsync(series) : null,
+            ShowSeries = series is not null ? () => _ = _viewModel.ShowSeriesFromMenuAsync(series) : null,
+            DismissSeries = series is not null ? () => _ = _viewModel.DismissSeriesFromMenuAsync(series) : null,
+            RestoreSeries = series is not null ? () => _ = _viewModel.RestoreSeriesFromMenuAsync(series) : null,
+            FillAddToSeries = _viewModel.HasSeries && target.MediaType == Domain.Enums.MediaType.Image ? menu => _viewModel.FillAddToSeriesAsync(menu, target, ids) : null,
             ApplySearch = result => _viewModel.ApplyRelatedSearchAsync(result.Label, result.FileIds),
             MoveTo = () => _viewModel.MoveSelectionCommand.Execute(null),
             Recycle = () => _viewModel.RecycleSelectionCommand.Execute(null),

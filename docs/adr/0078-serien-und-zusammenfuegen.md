@@ -592,7 +592,8 @@ der Erkennung und dem Stapel (Stufe 2) bequem abarbeiten, und RAW, 16K und „Vo
 > Die Abnahme 2026-11-18 ergänzt diese Liste (Nr. 2, 3 und 9): Stufe 3 enthält zusätzlich die Wahl „Mit Hugin rechnen“ und die
 > eigene 16-bit-Entwicklung der DNG; danach folgt eine eigene Stufe 3b (360°-Rundum-Ansicht in der Lightbox); die
 > Einzelbild-Werkzeuge Geraderichten, Perspektive und Himmel kommen nach Stufe 6. Stufe 1 ist gebaut (0.5.46 Teil A, 0.5.47
-> Teil B), von Stufe 2 Teil A (0.5.52: Erkennung, Schema, Hintergrund, Dienste — Nachtrag 0.5.52).
+> Teil B), Stufe 2 ebenso (0.5.52 Teil A: Erkennung, Schema, Hintergrund, Dienste — Nachtrag 0.5.52; 0.5.53 Teil B: Oberfläche —
+> Nachtrag 0.5.53); die Abnahme von Stufe 2 steht bei Herbert aus.
 
 ### 20. Ausblick (nicht Teil dieses Vorhabens)
 
@@ -1341,3 +1342,114 @@ Text oben offen war oder abweicht:
 17. **Offen:** die Oberfläche (Teil B); eine falsch zugeordnete eigene Ergebnis-Datei lässt sich noch nicht lösen; der Stapel
     „nebenbei“ unterbricht ein laufendes Zusammenfügen nicht; Stufe C misst nur Nachbarpaare (ein Schwenk mit Rückweg zählt doppelt —
     das Fenster rechnet ohnehin aus der echten Ausrichtung); Mockup 28 bleibt bis Teil B unverändert.
+
+## Nachtrag 0.5.53 — Bau Stufe 2 Teil B (Claude; Oberfläche der Serien)
+
+Teil B baut die Oberfläche auf den Schnittstellen aus Teil A (Nachtrag 0.5.52 Nr. 14). Entscheidungen beim Bau, wo der Text oben
+offen war oder abweicht:
+
+1. **Rahmen je Art** (Abnahme Nr. 20; ersetzt Marke und Punkt aus Punkt 9): ein schlankes Zeichen-Element `SeriesFrameVisual`
+   (`Wpf/SeriesUi/`) innen im Bildbereich der Kachel — kein Steuerelement, kein eigener Automation-Peer, kein Treffer-Test; die
+   Kachel bleibt ein Blatt (`GalleryListBoxItem`), Art und Zahl stehen zusätzlich in ihrem Hilfetext. Die Auswahl bleibt der
+   2-px-Akzent-Rahmen außen um die ganze Kachel, der Serien-Rahmen liegt 3 px innen — beide sind gleichzeitig zu sehen.
+   - **Farbe und Strichart** je Art (Farbschwäche): Panorama blau durchgezogen, Belichtungsreihe orange lang gestrichelt,
+     Serienbild grün gepunktet, Fokusreihe violett Strich-Punkt, Intervall türkis kurz gestrichelt, Panorama-Belichtungsreihe blau
+     Strich-Punkt-Punkt, verworfen grau gepunktet. Je eine helle und dunkle Farbe in `SeriesColorDictionary` (App-Ressourcen, folgt
+     dem Theme wie `LumoraBrandDictionary`); Symbol der Art im Tooltip, in der Legende des Flyouts und in den Einstellungen.
+   - **Regel** (`SeriesFrame.For`): angeboten (≥ 0,7, nicht verworfen) → Rahmen; zusammengefügt → gedämpft (durchscheinender Stift,
+     keine eigene Zeichen-Ebene); „Keine Serie“ ohne Rahmen, mit „Verworfene Serien zeigen“ grau gepunktet; 0,5–0,7 ohne Rahmen
+     (nur Vorschlag im Fenster); in „Serie anpassen“ herausgenommene Fotos ohne Rahmen und gedimmt.
+   - **Wo:** Kacheln, Collage, Listenansicht (um das Mini-Vorschaubild) und Ansicht „Ordner“ (je Zeile eine Abfrage). Daten je Seite
+     gebündelt über `GetMarksAsync` (eine Abfrage je Seite), mit Background-Priorität an den UI-Thread; Stifte werden geteilt
+     (eingefroren, je Art/Farbe/Stärke/Dämpfung einmal), damit recycelte Kacheln beim Scrollen nichts neu anlegen.
+2. **Chip „Serien · n neu“ mit Flyout** (`SeriesFilterDropDown`, Zeile „Inhalt“ neben „Doppelte“; Zähler aus `CountNewAsync`,
+   Zahlen aus `GetOverviewAsync`): Arten als Haken mit Zahl, Legende (Muster + „blau, durchgezogen“), Panoramen je Aufnahmeart als
+   Zeile darunter (kein eigener Filter je Aufnahmeart in Stufe 2), Zustand Neu | Offen | Alle | Zusammengefügt | Verworfene,
+   „Eine Kachel je Serie“ (Standard an), Stand der Erkennung, Ordner nur in OneDrive, Stapel „Alle n sichtbaren zusammenfügen…“
+   (Zahl = sichtbare Serien mit Ein-Klick, noch nicht zusammengefügt). Jede Änderung im Flyout setzt den Filter; keine Art angehakt
+   heißt keine Serie (nicht „alle“). Rechtsbündig am
+   Chip (er steht weit rechts). Der Filter ist `GalleryFilterState.Series` (`GallerySeriesFilter`, zählt in `ActiveCount`), in „Es
+   gilt“ als „Serien: Panoramen, offen · eine Kachel je Serie“.
+3. **Abfragen** (`GalleryPageSource.Series.cs`): Mitglieder bzw. Titelbilder über **nicht korrelierte** Unterabfragen
+   (`SeriesSql.MemberIds`, `CoverIds` — neu; `MemberOf`/`IsCover` aus Teil A liefen je Datei über die Serien-Tabelle, ohne Index auf
+   `CoverFileId`); geöffnete Serie `f.Id IN (Fotos der Serie)` über den Primärschlüssel, beim Anpassen samt herausgenommenen.
+   „Zusammengefügt“ bleibt abgeleitet (`SeriesSql.Merged`).
+4. **Eine Kachel je Serie:** Titelbild = `CoverFileId` (erstes nicht herausgenommenes Foto) mit Rahmen, Marke „Panorama · Kugel 360° ·
+   26 Fotos“ (Klick = Serie zeigen), „neu“ und beim Darüberfahren dem Ein-Klick-Knopf; Doppelklick/Enter zeigt die Serie (Abnahme
+   Nr. 14). **Abweichungen:** kein Stapel-Rand (Rahmen und Marke reichen); nach dem Zusammenfügen bleibt das erste Foto das
+   Titelbild (Rahmen gedämpft), nicht das Ergebnis — das Ergebnis liegt oft in einem anderen Ordner, und die Seitenabfrage bliebe so
+   einfach. Mehrere gewählte Titelkacheln: „n Serien zusammenfügen…“ in der Aktionsleiste (Stapel).
+5. **Serien-Leiste** (`SeriesBar`, über der Galerie; `GallerySeriesViewModel`): Art im Rahmen-Muster, Titel, Zeitspanne, Kamera,
+   Sicherheit in Worten, Gründe als Chips (Texte aus den Codes, `SeriesTexts.Reasons`), Knöpfe in eigener Zeile (bricht um):
+   Ein-Klick mit Pfeil (Aufnahmearten „Vorschlag“/„passt“, nicht gebaute „kommt später“, „Alle Verfahren im Fenster…“), Alle
+   auswählen, Serie anpassen, Keine Serie bzw. Wieder als Serie zeigen, × (zurück zum Filter davor). Beim Öffnen „gesehen“.
+   **Abweichung:** keine Probe-Vorschau (Stufe 3). **Ein-Klick** = `CreateMergeRequestAsync` → bestehendes Fenster mit Serie,
+   Verfahren und Aufnahmeart (Vorschau startet sofort, mit Vorrang; aus einem eigenen Album „auch ins Album“).
+6. **Anpassen** (Abweichung von Mockup 28 Ansicht 3, Haken je Kachel): über die **Auswahl** — „Ausgewählte herausnehmen“ /
+   „Wieder aufnehmen“ in einer Hinweisleiste; herausgenommene bleiben gedimmt sichtbar. Grund: Kacheln bleiben Automation-Blätter
+   ohne weiteren Knopf, die Auswahl (Maus, Umschalt, Strg+A) gibt es schon. „Zur Serie hinzufügen ▸“ im Rechtsklick listet die
+   Serien des Ordners des Fotos (eine Serie bleibt in einem Ordner). „Keine Serie“ im Rechtsklick und in der Leiste; „Wieder als
+   Serie zeigen“ in der Leiste (Flyout › Verworfene) und im Rechtsklick eines verworfenen Fotos.
+7. **Rechtsklick und Suchen:** `PhotoMenuHost` bekommt `Series` (Marke des Ziels aus der Seite, ohne Abfrage), `MergeSeries`,
+   `ShowSeries`, `DismissSeries`, `RestoreSeries`, `FillAddToSeries`; bei einem Foto einer angebotenen Serie ersetzt „Serie mit n
+   Fotos zusammenfügen…“ den Eintrag „Zusammenfügen…“. „Suchen ▸ Gleiche Serie“ (`GetSameSeriesAsync`) steht in der Gruppe mit
+   „Quellen“ / „Zusammengefügtes Ergebnis“. Nur in Galerie und Liste — die Lightbox bekommt die Serien-Einträge nicht (offen).
+8. **Quellen einklappen** (Abnahme Nr. 13, Standard an): `GalleryQuery.CollapseMergedSources` →
+   `f.Id NOT IN (SeriesSql.CollapsedSourceIds(…))` (neu, nicht korreliert) im Ordnerteil; Ergebnis im Bereich = im gezeigten
+   Ordner(-Teilbaum) bzw. in den Bibliotheken des Bereichs, nicht fehlend. Nur, wenn `MergedPhotoSources` überhaupt Zeilen hat
+   (sonst unveränderter Abfrageplan, getestet); nie neben dem Filter „Serien“, einer geöffneten Serie oder einer Suche nach Dateien
+   („Suchen ▸ Quellen“ zeigt die Quellen weiter). Gilt auch für vorhandene Ergebnisse „extern“. Schaltbar in Einstellungen ›
+   Zusammenfügen › Ergebnis.
+9. **Stapel** (`SeriesBatchDialogWindow` + `SeriesBatchDialogViewModel`, `AppFluentWindow`, modal; `SeriesBatchStarter`): Gruppen aus
+   `PlanAsync` mit umstellbarer Aufnahmeart je Gruppe (ohne sicheren Vorschlag steht „Automatisch“ zur Wahl und ist gewählt; an den
+   Dienst gehen nur umgestellte Gruppen) (`SeriesBatchGroup.SeriesIds` neu, damit die Umstellung die Serien der Gruppe
+   kennt), Fotozahl und Zeit „mit Vorrang“/„nebenbei“, Hinweis „ohne Einzelvorschau“ (die Prüfung läuft), Fotos nur in OneDrive mit
+   Haken „herunterladen“ (Standard aus), Nebenbei | Mit Vorrang (Vorschlag aus `stackBackgroundFrom`, gezählt ohne die übersprungenen Serien). Volle Auflösung (Stufe 1).
+   Der Lauf ist der Vorgang aus Teil A (Pause, Abbrechen, Ergebnisse zeigen, Rückgängig für alle).
+10. **Stapel weicht auch mitten im Ausrichten** (offener Punkt aus Teil A, gelöst): „nebenbei“ prüft während der Vorschau-Sitzung alle
+    250 ms, ob der Benutzer auf ein Rechnen wartet (`IForegroundWork`); dann bricht das Ausrichten ab, der Stapel wartet („wartet —
+    Vorrang für …“) und beginnt **dieselbe** Serie neu. Das Speichern selbst wird nie unterbrochen — so entsteht weder ein halbes noch
+    ein doppeltes Ergebnis. Getestet mit einer Vorschau-Sitzung, die bis zum Abbruch rechnet (`SeriesBatchYieldTests`).
+11. **Falsch zugeordnete eigene Ergebnis-Datei** (offener Punkt aus Teil A): **bleibt offen.** Ohne gemerkte Ablehnung (eine neue
+    Tabelle oder Spalte, also Schema) ordnete die nächste Erkennung die Datei wieder zu; ein Lösen nur bis zur nächsten Erkennung
+    wäre irreführend. Vorschlag für eine spätere Stufe: `MergedPhotos.Tools = "extern-abgelehnt"` behalten statt löschen.
+12. **Einstellungen › Zusammenfügen** (`SeriesSettingsViewModel`, Karte „Serien erkennen“ nach „Panorama“): an/aus, Arten mit
+    Rahmen-Muster, Zeitlücken Serienbild/Panorama, mindestens n Fotos, Verworfene zeigen, Stand (Zahlen je Art, zusammengefügt,
+    Ordner nicht lokal) und „Serien neu erkennen“; „Quellen einklappen“ in „Ergebnis“, „Stapel nebenbei ab“ in „Größe und Rechnen“.
+    Gespeichert nach kurzer Pause; danach `SeriesSettingsChangedMessage` (neu in `Services/Messaging`) — die Galerie liest
+    „Quellen einklappen“ und „Verworfene zeigen“ neu.
+13. **Platzhalter-Hinweis** (Mockup 28 Ansicht 16): `SeriesMark.OnlineOnly` (neu, aus dem Grund „online-only:n“) im Tooltip der
+    Kachel; Serien-Leiste mit Hinweis „n von m Fotos liegen nur in OneDrive — Lumora lädt nichts von selbst herunter“; Stapel mit
+    Haken. Nirgends wird ein Download ausgelöst — erst das Fenster fragt wie in Stufe 1.
+14. **Versteckte Bibliothek:** alles läuft über die Dienste der Sitzung (Katalog im Container); keine neuen Dateien außerhalb, die
+    Einstellungen `series.*` gehören dem Katalog der Sitzung.
+15. **Rauchtest** (`SmokeScenario.Series.cs`, vor „Versteckte Bibliothek“): synthetische Serie aus drei zur Laufzeit gezeichneten
+    Fotos im Ordner `100_0001` (ohne EXIF — der Ordnername reicht, Bildzahl 3 → Vertikal, 0,8), ein Durchgang der Erkennung, Chip und
+    Flyout (Bildschirmfoto), eine Kachel je Serie, Serie zeigen mit Leiste und Rahmen (hell/dunkel), Rechtsklick und Suchen ▸ Gleiche
+    Serie, Ein-Klick (Fenster mit drei Quellen und Aufnahmeart Vertikal), Anpassen, Keine Serie und wieder, Stapel-Dialog,
+    Einstellungen, aufgeräumt. Für Bildschirmfotos an einer **Katalog-Kopie** zusätzlich ein UI-Rundgang (`SmokeUiTour`, nur mit
+    `LUMORA_UI_TOUR=series`; liest nur, keine Datei-Operation; Protokoll und Messdatei nur mit Zahlen).
+16. **Messung** (Herberts PC, Debug-Build, Kopie seines Katalogs: 13 906 Dateien, Erkennung 230 Ordner / 13 387 Fotos / 319 Serien /
+    81 vorhandene Ergebnisse in 35 s; Hintergrund während der Scroll-Messung pausiert, je 6 Durchgänge abwechselnd; letzter Rundgang
+    nach dem Selbst-Review):
+
+    | Messung | ohne | mit |
+    |---|---|---|
+    | Seitenabfrage Seite 1 der Bibliothek (500 Dateien), Median | 3,5 ms (Einklappen aus) | 8,6 ms (Einklappen an, 81 Ergebnisse) |
+    | Serien je Seite (`GetMarksAsync`, 500 Dateien), Median | — | 2,5 ms (max 2,6 ms) |
+    | Scrollen durch 500 Kacheln, jede mit Rahmen (je halbe Fensterhöhe bis zum Rendern), Median gesamt | 2 665 ms (ohne Rahmen) | 2 768 ms (mit Rahmen, +3,9 %) |
+    | längster Scroll-Schritt, Median | 60,1 ms | 61,4 ms |
+
+    Der erste Rundgang (Hintergrund aktiv, Rahmen noch mit `Opacity` und je Kachel neuem Stift) maß 3 019 → 3 771 ms (+25 %); danach
+    geteilte Stifte und Dämpfung über den Stift statt über `Opacity` — seitdem im Rauschen (zweiter Rundgang 2 711 → 2 766 ms, +2 %).
+    Bildschirmfotos und Messdatei außerhalb des Repos (`werkzeuge\runs\stufe2-teilb-bilder`).
+17. **Mockup 28 nachgezogen:** Ansichten 1–3 (Rahmen statt Marke/Punkt, Legende im Flyout, Titelkachel ohne Stapel-Rand, Leiste ohne
+    Probe-Vorschau, Anpassen über die Auswahl, Zustand „Nur in OneDrive“), 12 (volle Auflösung, „nebenbei weicht aus“), 15 (Teil
+    Serien gebaut). Die Stricharten nähert das Mockup mit CSS-Rahmen an (durchgezogen, gestrichelt, gepunktet, doppelt).
+18. **Tests:** `SeriesUiTests` (Rahmen-Regel, Strichmuster eindeutig, Farben hell/dunkel, Kachel und Tooltip, Gründe als Texte,
+    Flyout-Zahlen, Filter, Serien-Leiste, Ein-Klick und Pfeil, Anpassen/Keine Serie/wieder, Stapel-Plan und -Auftrag, Einstellungen),
+    `GallerySeriesQueryTests` (Filter, Titelbild, abgeleiteter Zustand, geöffnete Serie, Quellen einklappen mit Bereich, Abfrageplan),
+    `SeriesBatchYieldTests` (Imaging). Registrierung: `AddSeriesUi()` als eigene Zeile in `App.ConfigureServices` nach `AddMergeUi()`.
+19. **Offen:** falsch zugeordnete eigene Ergebnis-Datei lösen (Nr. 11); Arten und Zustand im intelligenten Album speichern; Serien
+    im Rechtsklick der Lightbox; Titelkachel nach dem Zusammenfügen als Ergebnis; Probe-Vorschau (Stufe 3); Abnahme Stufe 2 bei
+    Herbert.

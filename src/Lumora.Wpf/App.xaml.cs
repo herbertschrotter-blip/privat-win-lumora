@@ -219,6 +219,7 @@ public partial class App : Application, ICatalogHostSwitcher
         Lumora.Enhance.EnhanceUiServiceCollectionExtensions.AddEnhanceUi(services); // Foto verbessern: Lightbox-Leiste, Stapel, Fassungen, Einstellungen › Verbessern (Wpf/Enhance, ADR-0071)
         Lumora.PhotoMenu.PhotoMenuServiceCollectionExtensions.AddPhotoMenu(services); // Rechtsklick-Menü, Titelbild, Eigenschaften, Export (Wpf/PhotoMenu, ADR-0068)
         Lumora.Merge.MergeUiServiceCollectionExtensions.AddMergeUi(services); // Zusammenfügen: Fenster, Marke, Lightbox-Zeile, Einstellungen (Wpf/Merge, ADR-0078 Stufe 1 Teil B)
+        Lumora.SeriesUi.SeriesUiServiceCollectionExtensions.AddSeriesUi(services); // Serien: Stapel-Dialog, Einstellungen › Serien (Wpf/SeriesUi, ADR-0078 Stufe 2 Teil B)
         Lumora.AppConnect.ConnectedAppsUi.AddConnectedAppsUi(services); // Einstellungen › Verbundene Apps (Wpf/AppConnect, ADR-0073 Stufe 4)
 
         services.AddSingleton<MainWindow>();

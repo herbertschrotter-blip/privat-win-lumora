@@ -187,6 +187,7 @@ public sealed partial class GalleryViewModel
 
         row.DateText = FormatDateRange(row.First?.CaptureDate?.Value?.Local, row.Last?.CaptureDate?.Value?.Local);
         PublishRowIds();
+        ApplySeriesMarksToRow(row.Candidates.ToList()); // Serien-Rahmen auch in den Ordner-Zeilen (ADR-0078 Abnahme Nr. 20, Teil B)
     }
 
     private void RelayoutFolderRows()
