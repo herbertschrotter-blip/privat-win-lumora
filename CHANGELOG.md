@@ -3,6 +3,14 @@
 Alle nennenswerten Änderungen an Lumora (bis 0.2.48 „PhotoViewer V3“). Format: `[Version] — Datum`, oberster Eintrag = aktuelle Version
 (Versionsquelle für das Commit-Profil in `CLAUDE.md`).
 
+## [0.5.51] — 2026-11-26
+
+### Docs — GitHub-Repo umbenannt
+- Das GitHub-Repo heißt jetzt `herbertschrotter-blip/privat-win-lumora` (vorher `Lumora`; alte URLs leiten weiter, weiterhin
+  öffentlich). CLAUDE.md (Projektordner, Aufgabenquelle) nachgezogen; ältere Einträge hier und Issue-Verweise in den ADRs
+  bleiben, wie sie geschrieben wurden.
+- Herbert hat 0.5.50 mit dem Handy-Schwenk aus zwei Reihen getestet (2026-11-26).
+
 ## [0.5.50] — 2026-11-25
 
 ### Imaging — Panorama: Handy-Schwenk mit zwei Reihen und voller Drehung (ADR-0078 Nachtrag 0.5.50)
