@@ -44,11 +44,23 @@ internal sealed class ComposeOutcome : IDisposable
     /// <summary>Lage des Zuschnitts in <see cref="Frame"/>.</summary>
     public Rect FrameCrop { get; init; }
 
+    /// <summary>
+    /// Rendern mit Füllen außerhalb (LaMa, Stufe 3): Maske der gefüllten Pixel im Ergebnis (255 = gefüllt, gleiche Maße); sonst null.
+    /// </summary>
+    public Mat? FillMask { get; set; }
+
+    /// <summary>Ergebnis ist ein 2 : 1-Rundum-Bild (Pole gefüllt).</summary>
+    public bool Equirect { get; init; }
+
+    /// <summary>Genauigkeit der Kette (8 oder 16 bit).</summary>
+    public int Bits { get; init; } = 8;
+
     public void Dispose()
     {
         Image.Dispose();
         Untoned?.Dispose();
         Frame?.Dispose();
+        FillMask?.Dispose();
     }
 }
 
@@ -89,6 +101,9 @@ internal sealed class PanoComposer
     private readonly bool _keepUntoned;
     private readonly long _maxBytes;
     private readonly int _maxEdge;
+    private readonly long _maxFileBytes;
+    private readonly bool _keepFillMask;
+    private Mat? _fillMask;
     private readonly Action<WorkerStep, int, int> _progress;
     private readonly CancellationToken _ct;
     private readonly List<string> _notes = [];
@@ -107,9 +122,13 @@ internal sealed class PanoComposer
 
     /// <param name="ownsSources">Rendern: Quellen nach dem letzten Teil freigeben (Speicher); Vorschau-Sitzung: behalten.</param>
     /// <param name="keepUntoned">Vorschau-Sitzung: Bild vor Tonwert-Angleich und Farbverstärkung mitliefern (Neu-Tonen).</param>
+    /// <param name="maxFileBytes">TIFF: größte Ergebnisdatei (6 Byte je Pixel, Stufe 3); 0 = keine Grenze.</param>
+    /// <param name="keepFillMask">Rendern mit Füllen außerhalb: Maske der gefüllten Pixel mitliefern.</param>
     private PanoComposer(IReadOnlyList<SourceImage> sources, AlignmentOutcome alignment, ComposeSpec spec, bool fullQuality, bool ownsSources,
-        long maxBytes, int maxEdge, Action<WorkerStep, int, int> progress, CancellationToken ct, bool keepUntoned)
+        long maxBytes, int maxEdge, Action<WorkerStep, int, int> progress, CancellationToken ct, bool keepUntoned, long maxFileBytes, bool keepFillMask)
     {
+        _maxFileBytes = maxFileBytes;
+        _keepFillMask = keepFillMask;
         _sources = sources;
         _alignment = alignment;
         _spec = spec;
@@ -123,8 +142,8 @@ internal sealed class PanoComposer
     }
 
     public static ComposeOutcome Compose(IReadOnlyList<SourceImage> sources, AlignmentOutcome alignment, ComposeSpec spec, bool fullQuality, bool ownsSources,
-        long maxBytes, int maxEdge, Action<WorkerStep, int, int> progress, CancellationToken ct, bool keepUntoned = false)
-        => new PanoComposer(sources, alignment, spec, fullQuality, ownsSources, maxBytes, maxEdge, progress, ct, keepUntoned).Run();
+        long maxBytes, int maxEdge, Action<WorkerStep, int, int> progress, CancellationToken ct, bool keepUntoned = false, long maxFileBytes = 0, bool keepFillMask = false)
+        => new PanoComposer(sources, alignment, spec, fullQuality, ownsSources, maxBytes, maxEdge, progress, ct, keepUntoned, maxFileBytes, keepFillMask).Run();
 
     /// <summary>
     /// „Look“ nach dem Zuschnitt: Tonwert-Angleich an die Quellen, dann Farbverstärkung (in place). Dieselbe Folge rechnet die
@@ -302,7 +321,14 @@ internal sealed class PanoComposer
         if (_maxEdge > 0 && Math.Max(full.W, full.H) * cs > _maxEdge)
         {
             cs = StepBelow(_maxEdge / (double)Math.Max(full.W, full.H));
-            _notes.Add("size-reduced:jpeg-edge");
+            _notes.Add(_maxEdge > WorkerLimits.MaxJpegEdge ? "size-reduced:tiff-edge" : "size-reduced:jpeg-edge");
+        }
+
+        if (_maxFileBytes > 0 && (double)full.W * full.H * cs * cs * 6 > _maxFileBytes)
+        {
+            // TIFF 16 bit: klassisches TIFF bis 4 GiB (6 Byte je Pixel); die Leinwand ist eine obere Schranke des Zuschnitts
+            cs = StepBelow(Math.Sqrt(_maxFileBytes / (6.0 * full.W * full.H)));
+            _notes.Add("size-reduced:tiff-size");
         }
 
         if (_maxBytes > 0)
@@ -310,7 +336,7 @@ internal sealed class PanoComposer
             var fit = cs;
             while (PeakBytes(fit, null, full) > _maxBytes && fit > SizeSteps[^1])
             {
-                fit = StepBelow(fit - 1e-9);
+                fit = StepBelow(fit - 1e-6); // nächste kleinere Stufe (mit -1e-9 kam wegen der Toleranz dieselbe zurück: Endlosschleife bis 0.5.55)
             }
 
             if (PeakBytes(fit, null, full) > _maxBytes)
@@ -403,9 +429,15 @@ internal sealed class PanoComposer
     private long PeakBytes(double s, PanoLayout? layout, PanoLayout? full = null)
     {
         var canvas = layout is not null ? (double)layout.W * layout.H : (double)full!.W * full.H * s * s;
-        var sources = _cams.Sum(c => (double)c.Size.Width * c.Size.Height * 3 * Math.Min(1.0, s * 1.05) * Math.Min(1.0, s * 1.05));
-        return (long)(1.25 * (sources + canvas * 13.4) + 300e6);
+        // Quellen mit der Genauigkeit des Renderns (DNG 16 bit = 6 Byte je Pixel, Stufe 3)
+        var sources = _cams.Sum(c => (double)c.Size.Width * c.Size.Height * (SourceOf(c).RenderBits == 16 ? 6 : 3) * Math.Min(1.0, s * 1.05) * Math.Min(1.0, s * 1.05));
+        // 16 bit: das Ergebnis als 16-bit-Bild (6 statt 3 Byte) plus eine 8-bit-Fassung für JPEG
+        var output = Sixteen ? canvas * 6 : 0;
+        return (long)(1.25 * (sources + canvas * 13.4 + output) + 300e6);
     }
+
+    /// <summary>Kette in 16 bit (mindestens eine Quelle aus der eigenen DNG-Entwicklung, beim Rendern).</summary>
+    private bool Sixteen => _cams.Any(c => SourceOf(c).RenderBits == 16);
 
     private void SetupProjection(WireProjection projection)
     {
@@ -839,6 +871,14 @@ internal sealed class PanoComposer
                 var small = new Mat();
                 var f = seamScale / imageScale[k];
                 Cv2.Resize(src, small, new Size(Math.Max(1, (int)Math.Round(_cams[k].Size.Width * seamScale)), Math.Max(1, (int)Math.Round(_cams[k].Size.Height * seamScale))), 0, 0, f < 1 ? InterpolationFlags.Area : InterpolationFlags.Linear);
+                if (Depth.Is16(small))
+                {
+                    // Nahtsuche und Belichtung in Blöcken kennen Schwellen in 8-bit-Stufen: Naht-Maßstab immer 8 bit
+                    var eight = Depth.To8(small);
+                    small.Dispose();
+                    small = eight;
+                }
+
                 smallCache[k] = small;
                 if (_spec.Seams)
                 {
@@ -953,7 +993,7 @@ internal sealed class PanoComposer
             // 4 Verzerren und Mehrband-Überblendung (zwei Arbeiter in Teil-Reihenfolge, höchstens drei Teile Vorlauf)
             var bands = MultiBandBlender.BandsFor(lc.W, lc.H);
             Mat pano, panoMask;
-            using (var blender = new MultiBandBlender(new Rect(0, 0, lc.W, lc.H), bands))
+            using (var blender = new MultiBandBlender(new Rect(0, 0, lc.W, lc.H), bands, sixteen: Depth.Is16(images[0]!)))
             {
                 var parts = lc.Parts.Count;
                 var ready = new (Mat? Wi, Mat? Wm)[parts];
@@ -1142,6 +1182,9 @@ internal sealed class PanoComposer
                     UncoveredInCrop = uncovered,
                     Frame = _frame,
                     FrameCrop = _frameCrop,
+                    FillMask = TakeFillMask(crop),
+                    Equirect = _full360,
+                    Bits = Depth.Is16(pano) ? 16 : 8,
                 };
             }
             catch
@@ -1149,6 +1192,7 @@ internal sealed class PanoComposer
                 pano.Dispose();
                 untoned?.Dispose();
                 _frame?.Dispose();
+                _fillMask?.Dispose();
                 throw;
             }
             finally
@@ -1182,7 +1226,7 @@ internal sealed class PanoComposer
         using var g = new Mat();
         Cv2.CvtColor(bgr, g, ColorConversionCodes.BGR2GRAY);
         using var f = new Mat();
-        g.ConvertTo(f, MatType.CV_32F);
+        g.ConvertTo(f, MatType.CV_32F, Depth.To8Scale(bgr)); // in 8-bit-Stufen (die Konstanten gelten dafür)
         Mat Band(double sigma, double eps)
         {
             using var b = new Mat();
@@ -1298,7 +1342,11 @@ internal sealed class PanoComposer
             Close(mask);
             crop = new Rect(0, 0, pano.Width, pano.Height);
             uncovered = CountUncovered(raw, crop);
-            FillPoles(pano, mask);
+            // Zenit/Nadir mehrstufig über die Pol-Ansicht füllen (Stufe 3; bis 0.5.55 „Spalte fortsetzen, weich verwischen“)
+            using var holes = new Mat();
+            Cv2.Threshold(mask, holes, 0, 255, ThresholdTypes.BinaryInv);
+            GapFiller.FillEquirect(pano, holes, _ct);
+            KeepFillMask(holes);
         }
         else if (_spec.Crop == WireCrop.Straight)
         {
@@ -1345,7 +1393,12 @@ internal sealed class PanoComposer
             uncovered = CountUncovered(raw, crop);
             if (_spec.Crop == WireCrop.Fill)
             {
-                FillBorders(pano, mask, crop);
+                using var view = new Mat(pano, crop);
+                using var mc = new Mat(mask, crop);
+                using var holes = new Mat();
+                Cv2.Threshold(mc, holes, 0, 255, ThresholdTypes.BinaryInv);
+                GapFiller.Fill(view, holes, wrap: _is360 && Projections.Wraps(_proj) && crop.Width == pano.Width, _ct);
+                KeepFillMask(holes, crop, pano.Size());
             }
             else if (_keepUntoned)
             {
@@ -1384,12 +1437,13 @@ internal sealed class PanoComposer
         }
 
         int width = image.Width, height = image.Height;
-        using var hatch = new Mat(image.Size(), image.Type(), new Scalar(44, 44, 44));
+        var k = Depth.Is16(image) ? 257 : 1;
+        using var hatch = new Mat(image.Size(), image.Type(), new Scalar(44 * k, 44 * k, 44 * k));
         var step = Math.Max(8, Math.Min(width, height) / 50);
         var thickness = Math.Max(2, step / 3);
         for (var d = -height; d < width; d += step)
         {
-            Cv2.Line(hatch, new Point(d, height), new Point(d + height, 0), new Scalar(92, 92, 92), thickness);
+            Cv2.Line(hatch, new Point(d, height), new Point(d + height, 0), new Scalar(92 * k, 92 * k, 92 * k), thickness);
         }
 
         hatch.CopyTo(image, gaps);
@@ -1596,147 +1650,39 @@ internal sealed class PanoComposer
         return new Rect(r.X, r.Y, 0, 0);
     }
 
-    /// <summary>Ungedeckte Pixel im Ausschnitt: Inpaint (Telea) auf ¼ Maßstab, hochskaliert + leichtes Rauschen (fester Startwert).</summary>
-    private static void FillBorders(Mat pano, Mat mask, Rect crop)
+    /// <summary>Maske der gefüllten Pixel merken (nur beim Rendern mit Füllen außerhalb).</summary>
+    private void KeepFillMask(Mat holes, Rect? crop = null, Size? canvas = null)
     {
-        using var mc = new Mat(mask, crop);
-        using var holes = new Mat();
-        Cv2.Threshold(mc, holes, 0, 255, ThresholdTypes.BinaryInv);
-        if (Cv2.CountNonZero(holes) == 0)
+        if (!_keepFillMask || Cv2.CountNonZero(holes) == 0)
         {
             return;
         }
 
-        using var view = new Mat(pano, crop);
-        var sw = Math.Max(1, crop.Width / 4);
-        var sh = Math.Max(1, crop.Height / 4);
-        using var small = new Mat();
-        Cv2.Resize(view, small, new Size(sw, sh), 0, 0, InterpolationFlags.Area);
-        using var hs = new Mat();
-        Cv2.Resize(holes, hs, small.Size(), 0, 0, InterpolationFlags.Area);
-        Cv2.Threshold(hs, hs, 0, 255, ThresholdTypes.Binary);
-        using (var k = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(5, 5)))
+        _fillMask?.Dispose();
+        if (crop is { } c && canvas is { } size)
         {
-            Cv2.Dilate(hs, hs, k);
+            _fillMask = new Mat(size, MatType.CV_8UC1, Scalar.All(0));
+            using var view = new Mat(_fillMask, c);
+            holes.CopyTo(view);
         }
-
-        using var inp = new Mat();
-        Cv2.Inpaint(small, hs, inp, 6, InpaintTypes.Telea);
-        using var up = new Mat();
-        Cv2.Resize(inp, up, crop.Size, 0, 0, InterpolationFlags.Cubic);
-        using var up16 = new Mat();
-        up.ConvertTo(up16, MatType.CV_16SC3);
-        using var noise = new Mat(up.Size(), MatType.CV_16SC3);
-        Cv2.SetTheRNG(4711);
-        Cv2.Randn(noise, new Scalar(0, 0, 0), new Scalar(2, 2, 2));
-        Cv2.Add(up16, noise, up16);
-        using var up8 = new Mat();
-        up16.ConvertTo(up8, MatType.CV_8UC3);
-        up8.CopyTo(view, holes);
+        else
+        {
+            _fillMask = holes.Clone();
+        }
     }
 
-    /// <summary>
-    /// 2 : 1-Kugel: Zenit und Nadir einfach füllen (Stufe 1) — je Spalte der Wert der äußersten gedeckten Zeile, danach weich
-    /// verwischt und mit der Umgebung verblendet; kleine Lücken wie bei <see cref="FillBorders"/>.
-    /// </summary>
-    private static unsafe void FillPoles(Mat pano, Mat mask)
+    /// <summary>Gemerkte Füll-Maske auf den Zuschnitt gebracht (oder null).</summary>
+    private Mat? TakeFillMask(Rect crop)
     {
-        int w = pano.Cols, h = pano.Rows;
-        var top = new int[w];
-        var bottom = new int[w];
-        for (var x = 0; x < w; x++)
+        if (_fillMask is null)
         {
-            top[x] = -1;
-            bottom[x] = -1;
+            return null;
         }
 
-        var mp = (byte*)mask.Data;
-        var ms = mask.Step();
-        for (var x = 0; x < w; x++)
-        {
-            for (var y = 0; y < h; y++)
-            {
-                if (mp[y * ms + x] != 0)
-                {
-                    top[x] = y;
-                    break;
-                }
-            }
-
-            for (var y = h - 1; y >= 0; y--)
-            {
-                if (mp[y * ms + x] != 0)
-                {
-                    bottom[x] = y;
-                    break;
-                }
-            }
-        }
-
-        using var filled = pano.Clone();
-        var fp = (byte*)filled.Data;
-        var fs = filled.Step();
-        for (var x = 0; x < w; x++)
-        {
-            if (top[x] < 0)
-            {
-                continue;
-            }
-
-            var srcTop = fp + top[x] * fs + x * 3;
-            for (var y = 0; y < top[x]; y++)
-            {
-                var d = fp + y * fs + x * 3;
-                d[0] = srcTop[0];
-                d[1] = srcTop[1];
-                d[2] = srcTop[2];
-            }
-
-            var srcBottom = fp + bottom[x] * fs + x * 3;
-            for (var y = bottom[x] + 1; y < h; y++)
-            {
-                var d = fp + y * fs + x * 3;
-                d[0] = srcBottom[0];
-                d[1] = srcBottom[1];
-                d[2] = srcBottom[2];
-            }
-        }
-
-        // Spalten ohne jedes Pixel (sehr selten): Nachbarn übernehmen bleibt dem Verwischen überlassen
-        using var blurred = new Mat();
-        var sigma = Math.Max(2.0, w / 120.0);
-        Cv2.GaussianBlur(filled, blurred, new Size(0, 0), sigma, sigma / 3, BorderTypes.Reflect);
-        using var holes = new Mat();
-        Cv2.Threshold(mask, holes, 0, 255, ThresholdTypes.BinaryInv);
-        using var soft = new Mat();
-        holes.ConvertTo(soft, MatType.CV_32F, 1 / 255.0);
-        Cv2.GaussianBlur(soft, soft, new Size(0, 0), Math.Max(2.0, h / 200.0));
-        Cv2.Max(soft, new Scalar(0), soft);
-        // weiche Überblendung: Lücken = verwischt, Rand = Mischung, Rest = Bild
-        var bp = (byte*)blurred.Data;
-        var bs = blurred.Step();
-        var pp = (byte*)pano.Data;
-        var ps = pano.Step();
-        var sp = (float*)soft.Data;
-        var ss = soft.Step() / 4;
-        Parallel.For(0, h, new ParallelOptions { MaxDegreeOfParallelism = WorkerThreads.Count }, y =>
-        {
-            for (var x = 0; x < w; x++)
-            {
-                var a = mp[y * ms + x] == 0 ? 1f : Math.Min(1f, sp[y * ss + x] * 2f);
-                if (a <= 0)
-                {
-                    continue;
-                }
-
-                var dst = pp + y * ps + x * 3;
-                var src = bp + y * bs + x * 3;
-                for (var c = 0; c < 3; c++)
-                {
-                    dst[c] = (byte)Math.Clamp(dst[c] * (1 - a) + src[c] * a + 0.5f, 0, 255);
-                }
-            }
-        });
+        var m = new Mat(_fillMask, crop).Clone();
+        _fillMask.Dispose();
+        _fillMask = null;
+        return m;
     }
 
     // ------------------------------------------------------------------ Prüfung

@@ -81,6 +81,9 @@ public static class MergeTexts
             "shift-unavailable" => new(code, "„Nur verschieben“ ließ sich nicht bestimmen — als Perspektive gerechnet."),
             "size-reduced" when value == "memory" => new(code, ReducedText("der Arbeitsspeicher reicht dafür nicht", fullWidth, fullHeight, scale, fullPeakBytes)),
             "size-reduced" when value == "jpeg-edge" => new(code, ReducedText($"eine Kante wäre länger als {WorkerLimits.MaxJpegEdge:N0} px (JPEG-Grenze)", fullWidth, fullHeight, scale, 0)),
+            "size-reduced" when value == "tiff-edge" => new(code, ReducedText($"eine Kante wäre länger als {WorkerLimits.MaxTiffEdge:N0} px (TIFF-Grenze)", fullWidth, fullHeight, scale, 0)),
+            "size-reduced" when value == "tiff-size" => new(code, ReducedText("das TIFF würde größer als 4 GB (Grenze des Formats)", fullWidth, fullHeight, scale, 0)),
+            "fill" when value.StartsWith("external:", StringComparison.Ordinal) => new(code, "Lücken mit dem KI-Modell aus „Foto verbessern“ gefüllt (LaMa)."),
             _ => null,
         };
     }
@@ -155,7 +158,7 @@ public static class MergeTexts
         MergeSourceState.Missing => "fehlt",
         MergeSourceState.OnlineOnly => "nur OneDrive",
         MergeSourceState.Offline => "Laufwerk offline",
-        MergeSourceState.Raw => "RAW (Stufe 3)",
+        MergeSourceState.Raw => "RAW nicht lesbar",
         MergeSourceState.Unsupported => "Format nicht lesbar",
         _ => string.Empty,
     };

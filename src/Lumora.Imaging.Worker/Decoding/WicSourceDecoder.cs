@@ -242,6 +242,21 @@ internal static class WicSourceDecoder
         }
     }
 
+    /// <summary>EXIF-Ausrichtung einer Datei über WIC-Metadaten (Rohformate für die Raw-Bilderweiterung), 1 ohne Angabe.</summary>
+    internal static int ReadOrientationOf(string path)
+    {
+        try
+        {
+            using var stream = OpenShared(path);
+            var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+            return ReadOrientation(decoder.Frames[0].Metadata as BitmapMetadata);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return 1;
+        }
+    }
+
     private static FileStream OpenShared(string path)
         => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
 

@@ -10,7 +10,7 @@ namespace Lumora.Imaging.Protocol;
 public static class WorkerProtocol
 {
     /// <summary>Version des Protokolls; der Client verweigert einen Hilfsprozess mit anderer Version.</summary>
-    public const int Version = 2; // 2 = 0.5.52: Bildprüfung der Serien-Erkennung (overlap/overlapped)
+    public const int Version = 3; // 2 = 0.5.52: Bildprüfung der Serien-Erkennung; 3 = 0.5.56: DNG, TIFF, Füllen, Fähigkeiten
 
     /// <summary>Kennung am Zeilenanfang.</summary>
     public const string Prefix = "@lumora ";

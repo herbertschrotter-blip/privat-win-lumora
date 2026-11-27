@@ -23,16 +23,69 @@ public enum MergeSourceState
     /// <summary>Laufwerk nicht erreichbar (PLAN Kap. 12) — nie als „fehlt“ gewertet.</summary>
     Offline = 5,
 
-    /// <summary>RAW/DNG: kommt mit Stufe 3 (eigene 16-bit-Entwicklung); ohne JPEG-Geschwister nicht eingebunden.</summary>
+    /// <summary>
+    /// RAW, das nicht gelesen werden kann (Stufe 3: weder eigene DNG-Entwicklung noch Raw-Bilderweiterung) — nicht eingebunden, Grund in
+    /// <see cref="MergeSourceInfo.RawReason"/>.
+    /// </summary>
     Raw = 6,
 
     /// <summary>Anderes Format (WebP, GIF …).</summary>
     Unsupported = 7,
 }
 
+/// <summary>Leseweg einer Quelle (Stufe 3).</summary>
+public enum MergeSourceDecode
+{
+    /// <summary>WIC (JPEG, HEIC, PNG, TIFF), 8 bit.</summary>
+    Standard = 0,
+
+    /// <summary>DNG über die eigene 16-bit-Entwicklung.</summary>
+    Dng16 = 1,
+
+    /// <summary>Rohformat über die Raw-Bilderweiterung (8 bit).</summary>
+    RawCodec8 = 2,
+}
+
+/// <summary>Welche Datei eines Fotos mit JPEG- und RAW-Fassung zusammengefügt wird (Stufe 3).</summary>
+public enum MergeSourceChoice
+{
+    /// <summary>RAW, wenn für alle eingebundenen Fotos ein unterstütztes DNG da ist (eigene 16-bit-Entwicklung), sonst JPEG.</summary>
+    Auto = 0,
+
+    Jpeg = 1,
+
+    Raw = 2,
+}
+
+/// <summary>Format des Ergebnisses (Stufe 3).</summary>
+public enum MergeOutputFormat
+{
+    /// <summary>JPEG (Qualität aus den Einstellungen, Standard 92).</summary>
+    Jpeg = 0,
+
+    /// <summary>TIFF 16 bit (unkomprimiert, sRGB-Profil) — volle Genauigkeit der DNG-Entwicklung.</summary>
+    Tiff16 = 1,
+}
+
+/// <summary>Größe des Ergebnisses (Stufe 3; Abnahme Nr. 11: voll ist Standard).</summary>
+public enum MergeSize
+{
+    Full = 0,
+
+    /// <summary>Lange Kante höchstens 16 384 px.</summary>
+    K16 = 1,
+
+    /// <summary>Lange Kante höchstens 8 192 px.</summary>
+    K8 = 2,
+}
+
 /// <summary>Eine Quelle bzw. ein Zeit-Nachbar im Filmstreifen.</summary>
 /// <param name="Position">Stelle nach Aufnahmezeit (0 = erstes Einzelbild).</param>
-/// <param name="ReplacesRawFileId">Diese JPEG-Datei steht für das gewählte RAW-Geschwister (Stufe 1).</param>
+/// <param name="ReplacesRawFileId">Diese JPEG-Datei steht für das gewählte RAW-Geschwister (Quelle JPEG).</param>
+/// <param name="Decode">Leseweg (Stufe 3): WIC, eigene DNG-Entwicklung (16 bit) oder Raw-Bilderweiterung (8 bit).</param>
+/// <param name="RawFileId">RAW-Fassung dieses Fotos (selbst oder Geschwister), sonst null.</param>
+/// <param name="JpegFileId">JPEG-Fassung dieses Fotos (selbst oder Geschwister), sonst null.</param>
+/// <param name="RawReason">Warum ein DNG nicht selbst entwickelt wird (Code aus <c>DngHeader.Unsupported</c>, z. B. „compression:7“), sonst null.</param>
 public sealed record MergeSourceInfo(
     int FileId,
     int Position,
@@ -43,9 +96,33 @@ public sealed record MergeSourceInfo(
     int? Height,
     long Size,
     MergeSourceState State,
-    int? ReplacesRawFileId = null)
+    int? ReplacesRawFileId = null,
+    MergeSourceDecode Decode = MergeSourceDecode.Standard,
+    int? RawFileId = null,
+    int? JpegFileId = null,
+    string? RawReason = null)
 {
     public bool IsUsable => State == MergeSourceState.Usable;
+
+    /// <summary>Wird als RAW gelesen (eigene Entwicklung oder Raw-Bilderweiterung).</summary>
+    public bool IsRaw => Decode != MergeSourceDecode.Standard;
+}
+
+/// <summary>
+/// Quelle der Auswahl (Stufe 3): gewählt (Automatisch/JPEG/RAW), tatsächlich (JPEG oder RAW), Zahl der Fotos mit RAW-Fassung, mit
+/// unterstütztem DNG und mit JPEG-Fassung, dazu ein Satz für die Oberfläche („Automatisch: RAW — alle 26 Fotos als DNG (16 bit)“).
+/// </summary>
+public sealed record MergeSourceSummary(
+    MergeSourceChoice Choice,
+    MergeSourceChoice Resolved,
+    int Photos,
+    int WithRaw,
+    int WithDng16,
+    int WithJpeg,
+    MergeNote Reason)
+{
+    /// <summary>Die Wahl JPEG/RAW ändert etwas (mindestens ein Foto hat beide Fassungen).</summary>
+    public bool ChoiceMatters => WithRaw > 0 && WithJpeg > 0;
 }
 
 /// <summary>Ein Verfahren in der Liste links: gebaut (Stufe 1: nur Panorama), passt/eher nicht, Grund.</summary>
@@ -69,7 +146,8 @@ public sealed record MergeAnalysis(
     PanoramaProjection SuggestedProjection,
     IReadOnlyList<MergeNote> Notes,
     int OnlineOnlyCount,
-    long OnlineOnlyBytes)
+    long OnlineOnlyBytes,
+    MergeSourceSummary? Source = null)
 {
     /// <summary>Lokal lesbare Quellen.</summary>
     public int UsableCount => Sources.Count(s => s.IsUsable);
@@ -96,7 +174,11 @@ public enum MergeCrop
     None = 2,
 }
 
-/// <summary>Optionen des Panoramas; <see cref="SphereForm"/> null = zuletzt gewählte Form (Einstellung <c>merge.panorama.sphereForm</c>).</summary>
+/// <summary>
+/// Optionen des Panoramas; <see cref="SphereForm"/> null = zuletzt gewählte Form (Einstellung <c>merge.panorama.sphereForm</c>).
+/// <see cref="Source"/> (Stufe 3): JPEG oder RAW bei Fotos mit beiden Fassungen — eine andere Quelle liest andere Dateien und richtet
+/// deshalb neu aus.
+/// </summary>
 /// <param name="ColorBoost">
 /// „Farbe kräftiger“ in Prozent (<see cref="MergeLimits.ColorBoostOff"/> 0 = aus, treu zu den Quellen;
 /// <see cref="MergeLimits.ColorBoostDefault"/> 100 = Standard „wie Photoshop“; bis <see cref="MergeLimits.ColorBoostMax"/> 150);
@@ -109,7 +191,8 @@ public sealed record MergeOptions(
     MergeCrop Crop = MergeCrop.Straight,
     bool Exposure = true,
     double ToneMatch = 0.75,
-    int? ColorBoost = null)
+    int? ColorBoost = null,
+    MergeSourceChoice? Source = null)
 {
     /// <summary>Gleich bis auf Tonwert-Angleich und Farbverstärkung (nur „neu tonen“).</summary>
     public bool SameGeometry(MergeOptions other)
@@ -157,7 +240,8 @@ public sealed record MergePreview(
     IReadOnlyList<MergeNote> Notes,
     IReadOnlyList<int> DroppedFileIds,
     TimeSpan Elapsed,
-    MergePreviewFrame? Frame = null)
+    MergePreviewFrame? Frame = null,
+    int RenderBits = 8)
 {
     /// <summary>Speichern nur, wenn die Prüfung bestanden ist (nie still speichern).</summary>
     public bool CanSave => Quality.Passed;
@@ -178,6 +262,9 @@ public sealed record MergeProgress(bool Saving, WorkerStep Step, string Text, in
 /// Schätzung für „Als neue Datei speichern“ (ADR-0078 Punkt 12, Abnahme Nr. 11): Größe (volle Auflösung, sonst die größte
 /// passende Stufe mit Grund), Speicherspitze, frei verfügbarer Arbeitsspeicher, Zeit, Platz auf dem Datenträger.
 /// </summary>
+/// <param name="Sizes">Stufe 3: je Größe (voll, 16K, 8K) machbar ja/nein mit Grund und Zahl (für die Größenwahl).</param>
+/// <param name="Bits">Genauigkeit der Rechenkette beim Speichern: 16 bei DNG-Quellen (eigene Entwicklung), sonst 8. Die Datei selbst hat
+/// bei JPEG immer 8 bit, bei TIFF 16 bit (aus einer 8-bit-Kette gestreckt).</param>
 public sealed record MergeEstimate(
     int Width,
     int Height,
@@ -186,17 +273,44 @@ public sealed record MergeEstimate(
     long PeakBytes,
     long AvailableBytes,
     TimeSpan Duration,
-    long DiskBytes);
+    long DiskBytes,
+    IReadOnlyList<MergeSizeEstimate>? Sizes = null,
+    MergeOutputFormat Format = MergeOutputFormat.Jpeg,
+    MergeSize Size = MergeSize.Full,
+    int Bits = 8);
+
+/// <summary>
+/// Eine Größe der Größenwahl (Stufe 3): Maße, Maßstab, machbar (Speicher, JPEG-Kante bzw. TIFF-Grenze 4 GiB) und sonst Grund samt
+/// größter passender Stufe; <see cref="SameAsFull"/>: das Panorama ist kleiner als die Stufe (16K = voll).
+/// </summary>
+public sealed record MergeSizeEstimate(
+    MergeSize Size,
+    int Width,
+    int Height,
+    double Scale,
+    bool Feasible,
+    MergeNote? Reason,
+    long PeakBytes,
+    long DiskBytes,
+    bool SameAsFull);
 
 /// <summary>Optionen beim Speichern; null = Wert aus der Sitzung bzw. den Einstellungen.</summary>
 /// <param name="AlbumId">„auch ins Album …“ (ADR-0078 Punkt 7).</param>
+/// <param name="Format">JPEG oder TIFF 16 bit (Stufe 3); null = Einstellung <c>merge.format</c>.</param>
+/// <param name="Size">Voll, 16K, 8K (Stufe 3); null = Einstellung <c>merge.size</c>.</param>
+/// <param name="UseInpaintModel">Lücken mit LaMa füllen, wenn das Modell geladen ist (Stufe 3); null = ja.</param>
 public sealed record MergeSaveOptions(
     MergeOptions? Options = null,
     bool? CopyCommonTags = null,
     bool? CopyRating = null,
-    int? AlbumId = null);
+    int? AlbumId = null,
+    MergeOutputFormat? Format = null,
+    MergeSize? Size = null,
+    bool? UseInpaintModel = null);
 
 /// <summary>Ergebnis von <see cref="IMergePreviewSession.SaveAsync"/>.</summary>
+/// <param name="Bits">Genauigkeit der Rechenkette (16 bei DNG-Quellen, sonst 8) — wie <see cref="MergeEstimate.Bits"/>; die Bittiefe der
+/// Datei folgt aus <paramref name="Format"/>.</param>
 /// <param name="Notes">Hinweise, u. a. „größte passende Größe“ (Code <c>size-reduced:memory</c> bzw. <c>size-reduced:jpeg-edge</c>).</param>
 public sealed record MergeSaveResult(
     bool Success,
@@ -207,7 +321,9 @@ public sealed record MergeSaveResult(
     int Height,
     double Scale,
     IReadOnlyList<MergeNote> Notes,
-    string? Error)
+    string? Error,
+    MergeOutputFormat Format = MergeOutputFormat.Jpeg,
+    int Bits = 8)
 {
     public static MergeSaveResult Failed(string error, IReadOnlyList<MergeNote>? notes = null) => new(false, 0, 0, null, 0, 0, 0, notes ?? [], error);
 }
@@ -258,7 +374,8 @@ public static class MergeUndo
 
 /// <summary>Ist „Zusammenfügen“ verfügbar (Hilfsprozess vorhanden, OpenCV ladbar)?</summary>
 /// <param name="Transient">Nicht verfügbar, aber nur gerade (Startfehler, 0.5.48): beim nächsten Versuch wird neu geprüft — nicht merken.</param>
-public sealed record MergeAvailability(bool Available, string? Reason, string? OpenCvVersion, bool Transient = false);
+/// <param name="RawCodec">Raw-Bilderweiterung vorhanden (Stufe 3; andere Rohformate und nicht unterstützte DNG); null = unbekannt.</param>
+public sealed record MergeAvailability(bool Available, string? Reason, string? OpenCvVersion, bool Transient = false, bool? RawCodec = null, string? RawCodecVersion = null);
 
 /// <summary>Wo das Ergebnis liegt (ADR-0078 Punkt 10/17).</summary>
 public enum MergeSaveLocation
@@ -280,7 +397,10 @@ public sealed record MergeSettings(
     bool CopyCommonTags = true,
     bool CopyRating = true,
     bool DroneFolderOneUp = false,
-    int ColorBoost = MergeLimits.ColorBoostDefault)
+    int ColorBoost = MergeLimits.ColorBoostDefault,
+    MergeSourceChoice Source = MergeSourceChoice.Auto,
+    MergeOutputFormat Format = MergeOutputFormat.Jpeg,
+    MergeSize Size = MergeSize.Full)
 {
     public const string DefaultSubfolder = "zusammengefügt";
     public const string DefaultPanoramaSuffix = "_panorama";
@@ -311,15 +431,18 @@ public static class MergeLimits
     /// <summary>Größe der Vorschau (ADR-0078 Punkt 12: ≈ 4–6 MP).</summary>
     public const long PreviewMaxPixels = 5_000_000;
 
-    /// <summary>Lesbare Formate in Stufe 1.</summary>
+    /// <summary>Lange Kante der Größe „16K“ (Stufe 3).</summary>
+    public const int K16Edge = 16_384;
+
+    /// <summary>Lange Kante der Größe „8K“ (Stufe 3).</summary>
+    public const int K8Edge = 8_192;
+
+    /// <summary>Lesbare Formate über WIC (ohne Rohformate).</summary>
     public static readonly IReadOnlySet<string> ReadableExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         ".jpg", ".jpeg", ".jpe", ".heic", ".heif", ".png", ".tif", ".tiff",
     };
 
-    /// <summary>RAW-Formate (Stufe 3).</summary>
-    public static readonly IReadOnlySet<string> RawExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        ".dng", ".cr2", ".cr3", ".crw", ".nef", ".nrw", ".arw", ".srf", ".sr2", ".orf", ".rw2", ".raf", ".pef", ".srw", ".raw", ".rwl", ".3fr", ".iiq", ".erf", ".kdc", ".mrw", ".x3f",
-    };
+    /// <summary>RAW-Formate (gemeinsame Liste mit dem Hilfsprozess, Stufe 3).</summary>
+    public static IReadOnlySet<string> RawExtensions => Lumora.Imaging.Protocol.Raw.RawFormats.Extensions;
 }

@@ -385,6 +385,35 @@ internal sealed class Photometric
         double fr = Math.Exp(-(E[k] + Wr[k])), fg = Math.Exp(-E[k]), fb = Math.Exp(-(E[k] + Wb[k]));
         var p0 = (byte*)img.Data;
         var st = img.Step();
+        if (Depth.Is16(img))
+        {
+            // 16 bit (DNG, Stufe 3): gleiche Rechnung mit 16-bit-Tabellen
+            var lin = Srgb16.ToLinear;
+            Parallel.For(0, h, new ParallelOptions { MaxDegreeOfParallelism = WorkerThreads.Count }, y =>
+            {
+                var row = (ushort*)(p0 + y * st);
+                var dy2 = Math.Pow(y - (h - 1) / 2.0, 2);
+                for (var x = 0; x < w; x++)
+                {
+                    var r2 = (Math.Pow(x - (w - 1) / 2.0, 2) + dy2) / hd2;
+                    var v = vlut[Math.Min(n, (int)(r2 / 1.25 * n))];
+                    double cr = lin[row[x * 3 + 2]] * fr * v, cg = lin[row[x * 3 + 1]] * fg * v, cb = lin[row[x * 3]] * fb * v;
+                    var mx = Math.Max(cr, Math.Max(cg, cb));
+                    if (mx > 1)
+                    {
+                        cr /= mx;
+                        cg /= mx;
+                        cb /= mx;
+                    }
+
+                    row[x * 3 + 2] = Srgb16.FromLinear(cr);
+                    row[x * 3 + 1] = Srgb16.FromLinear(cg);
+                    row[x * 3] = Srgb16.FromLinear(cb);
+                }
+            });
+            return;
+        }
+
         Parallel.For(0, h, new ParallelOptions { MaxDegreeOfParallelism = WorkerThreads.Count }, y =>
         {
             var row = p0 + y * st;

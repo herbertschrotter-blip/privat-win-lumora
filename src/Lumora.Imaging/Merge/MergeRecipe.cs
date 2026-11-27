@@ -16,7 +16,8 @@ public sealed record MergeRecipeSource(int FileId, int Position);
 /// Rezept eines Ergebnisses (ADR-0078 Punkt 5, <c>MergedPhotos.RecipeJson</c>): Verfahren, Optionen, gewählte Aufnahmeart,
 /// Ausrichtung der Kameras und Maßstab — volle Auflösung, „Neu berechnen…“ und später der Stapel rechnen daraus, ohne neu
 /// auszurichten. Enthält keine Pfade. <see cref="ColorBoost"/>: Farbverstärkung in Prozent (0 = aus, 100 = Standard, bis 150;
-/// fehlt das Feld in einem älteren Rezept, gilt 100).
+/// fehlt das Feld in einem älteren Rezept, gilt 100). Stufe 3: <see cref="Development"/> (gemeinsame Entwicklung der DNG-Quellen —
+/// „Neu berechnen…“ liefert dieselbe Farbe), <see cref="Format"/> und <see cref="Size"/>; ältere Rezepte ohne diese Felder: JPEG, voll.
 /// </summary>
 public sealed record MergeRecipe(
     int Version,
@@ -28,7 +29,10 @@ public sealed record MergeRecipe(
     AlignmentSpec Alignment,
     double Scale,
     string App,
-    int ColorBoost = MergeLimits.ColorBoostDefault)
+    int ColorBoost = MergeLimits.ColorBoostDefault,
+    RawDevelopSpec? Development = null,
+    MergeOutputFormat Format = MergeOutputFormat.Jpeg,
+    MergeSize Size = MergeSize.Full)
 {
     public const int CurrentVersion = 1;
 

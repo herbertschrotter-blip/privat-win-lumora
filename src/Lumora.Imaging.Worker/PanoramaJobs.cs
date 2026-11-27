@@ -4,6 +4,7 @@ using Lumora.Imaging.Protocol;
 using Lumora.Imaging.Worker.Decoding;
 using Lumora.Imaging.Worker.Output;
 using Lumora.Imaging.Worker.Panorama;
+using Lumora.Imaging.Worker.Raw;
 
 namespace Lumora.Imaging.Worker;
 
@@ -11,7 +12,9 @@ namespace Lumora.Imaging.Worker;
 /// Arbeiten des Hilfsprozesses für Panoramen. Die Vorschau-Sitzung behält die verkleinert gelesenen Quellen und die letzte
 /// Ausrichtung im Speicher: Umschalten der Aufnahmeart setzt nur neu zusammen, Ändern von Tonwert-Angleich oder
 /// Farbverstärkung tont nur das letzte Bild neu (≈ 0,1 s statt Sekunden). „Rendern“ liest die Quellen frisch in der
-/// nötigen Größe und rechnet mit der Ausrichtung aus dem Rezept.
+/// nötigen Größe und rechnet mit der Ausrichtung aus dem Rezept — DNG-Quellen (eigene Entwicklung) in 16 bit bis zur Ausgabe
+/// (Stufe 3), mit derselben Entwicklung der Serie wie die Vorschau; Ausgabe JPEG oder TIFF 16 bit. Mit „Füllen außerhalb“ wartet
+/// das fertige Bild auf die gefüllten Ausschnitte (LaMa in Lumora), bevor es geschrieben wird.
 /// </summary>
 internal sealed class PanoramaJobs : IDisposable
 {
@@ -21,14 +24,17 @@ internal sealed class PanoramaJobs : IDisposable
     private List<SourceImage>? _sources;
     private AlignmentOutcome? _alignment;
     private LookCache? _look;
+    private PendingRender? _pending;
 
     public EstimateResult Estimate(EstimateRequest request, Action<WorkerStep, int, int> progress, CancellationToken ct)
     {
         var clock = Stopwatch.StartNew();
         DisposeLook();
         DisposeSources();
+        DisposePending();
         _alignment = null;
-        _sources = ReadSources(request.Sources, request.DecodeEdge, progress, ct);
+        var development = request.Development ?? PlanDevelopment(request.Sources, ct);
+        _sources = ReadSources(request.Sources, request.DecodeEdge, progress, ct, development: development, sixteen: false);
         AlignmentOutcome? best = null;
         var attempts = 0;
         for (var attempt = 0; attempt < MaxAttempts; attempt++)
@@ -65,8 +71,39 @@ internal sealed class PanoramaJobs : IDisposable
             Notes = notes,
             Seconds = clock.Elapsed.TotalSeconds,
             PeakBytes = PeakBytes(),
+            Development = development,
+            Sources = _sources.Select(Report).ToList(),
         };
     }
+
+    /// <summary>Wie eine Quelle gelesen wurde (für Lumora: Hinweise, Schätzung des Speichers in 16 bit).</summary>
+    private static SourceReport Report(SourceImage s) => new()
+    {
+        Index = s.Index,
+        Decoder = s.Decoder,
+        Bits = s.RenderBits,
+        Width = s.FullSize.Width,
+        Height = s.FullSize.Height,
+        Fallback = s.Fallback,
+    };
+
+    /// <summary>Gemeinsame Entwicklung der DNG-Quellen (null ohne DNG mit eigener Entwicklung).</summary>
+    internal static RawDevelopSpec? PlanDevelopment(IReadOnlyList<SourceSpec> specs, CancellationToken ct)
+    {
+        var dng = new List<(int, Lumora.Imaging.Protocol.Raw.DngHeader, string)>();
+        foreach (var spec in specs)
+        {
+            if (SourceReader.IsOwnDng(spec.Path, out var header))
+            {
+                dng.Add((spec.Index, header!, spec.Path));
+            }
+        }
+
+        return dng.Count == 0 ? null : RawSeries.Plan(dng, ct);
+    }
+
+    public CapabilitiesResult Capabilities(CapabilitiesRequest request)
+        => new() { Id = request.Id, RawCodec = WicRawDecoder.IsAvailable, RawCodecVersion = WicRawDecoder.Version };
 
     public ComposeResult Compose(ComposeRequest request, Action<WorkerStep, int, int> progress, CancellationToken ct)
     {
@@ -132,6 +169,7 @@ internal sealed class PanoramaJobs : IDisposable
         // Sitzung freigeben: volle Auflösung braucht den Speicher
         DisposeLook();
         DisposeSources();
+        DisposePending();
         _alignment = null;
         var alignment = FromSpec(request.Alignment, request.Sources);
         var full = Math.Min(1.0, request.Settings.Scale > 0 ? request.Settings.Scale : 1.0);
@@ -144,20 +182,81 @@ internal sealed class PanoramaJobs : IDisposable
         }
 
         var used = alignment.Cameras.Select(c => c.Source).ToHashSet();
-        var sources = ReadSources(request.Sources, decodeEdge, progress, ct, used);
+        var development = request.Development ?? PlanDevelopment(request.Sources, ct);
+        var sources = ReadSources(request.Sources, decodeEdge, progress, ct, used, development, sixteen: true);
+        ComposeOutcome? outcome = null;
         try
         {
-            using var outcome = PanoComposer.Compose(sources, alignment, request.Settings, fullQuality: true, ownsSources: true, request.MaxBytes, request.MaxEdge, progress, ct);
+            // eine Quelle in 16 bit (eigene DNG-Entwicklung) → die ganze Kette in 16 bit
+            if (sources.Any(s => !s.Image.Empty() && Depth.Is16(s.Image)))
+            {
+                foreach (var s in sources.Where(s => !s.Image.Empty() && !Depth.Is16(s.Image)))
+                {
+                    s.Image = Depth.To16(s.Image);
+                }
+            }
+
+            var tiff = request.Format == WireOutputFormat.Tiff16;
+            var maxEdge = tiff ? Math.Max(request.MaxEdge, WorkerLimits.MaxTiffEdge) : request.MaxEdge;
+            outcome = PanoComposer.Compose(sources, alignment, request.Settings, fullQuality: true, ownsSources: true, request.MaxBytes, maxEdge, progress, ct,
+                maxFileBytes: tiff ? WorkerLimits.MaxTiffBytes : 0, keepFillMask: request.ExternalFill);
+            if (request.ExternalFill && outcome.FillMask is { } mask && Cv2.CountNonZero(mask) > 0)
+            {
+                // Ausschnitte der Lücken für LaMa in Lumora; das Bild wartet im Speicher auf FillRequest
+                var patches = GapFiller.Export(outcome.Image, mask, outcome.Equirect, request.OutputPath + ".fill");
+                if (patches.Count > 0)
+                {
+                    var result = Result(request.Id, request.OutputPath, outcome, clock) with { AwaitingFill = true, FillPatches = patches.Select(p => p.Spec).ToList(), Format = request.Format };
+                    _pending = new PendingRender(outcome, request, patches, clock);
+                    outcome = null;
+                    return result;
+                }
+            }
+
             progress(WorkerStep.Write, 0, 1);
-            JpegOutput.Write(outcome.Image, request.OutputPath, request.JpegQuality);
-            return Result(request.Id, request.OutputPath, outcome, clock);
+            Write(outcome.Image, request);
+            return Result(request.Id, request.OutputPath, outcome, clock) with { Format = request.Format };
         }
         finally
         {
+            outcome?.Dispose();
             foreach (var s in sources)
             {
                 s.Dispose();
             }
+        }
+    }
+
+    /// <summary>Zweiter Schritt eines Renderns mit Füllen außerhalb: gefüllte Ausschnitte weich einsetzen, schreiben.</summary>
+    public ComposeResult Fill(FillRequest request, Action<WorkerStep, int, int> progress, CancellationToken ct)
+    {
+        var pending = _pending ?? throw new WorkerException(WorkerErrorCode.BadRequest, "Kein Rendern wartet auf gefüllte Ausschnitte.");
+        _pending = null;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            progress(WorkerStep.Finish, 0, 1);
+            var used = GapFiller.Import(pending.Outcome.Image, pending.Outcome.FillMask!, pending.Patches, request.Done.ToHashSet());
+            progress(WorkerStep.Write, 0, 1);
+            Write(pending.Outcome.Image, pending.Request);
+            var result = Result(pending.Request.Id, pending.Request.OutputPath, pending.Outcome, pending.Clock) with { Id = request.Id, Format = pending.Request.Format };
+            return used > 0 ? result with { Notes = [.. result.Notes, "fill:external:" + used] } : result;
+        }
+        finally
+        {
+            pending.Dispose();
+        }
+    }
+
+    private static void Write(Mat image, RenderRequest request)
+    {
+        if (request.Format == WireOutputFormat.Tiff16)
+        {
+            TiffOutput.Write(image, request.OutputPath);
+        }
+        else
+        {
+            JpegOutput.Write(image, request.OutputPath, request.JpegQuality);
         }
     }
 
@@ -176,19 +275,25 @@ internal sealed class PanoramaJobs : IDisposable
         Projection = outcome.Projection,
         Seconds = clock.Elapsed.TotalSeconds,
         PeakBytes = PeakBytes(),
+        Bits = outcome.Bits,
     };
 
     /// <summary>Kleiner ist besser: Probleme zuerst, dann ausgelassene unsichere Bilder, dann der Restfehler.</summary>
     private static double Score(AlignmentOutcome a) => a.Problems.Count * 1e6 + a.Unplaced.Length * 1e3 + (double.IsFinite(a.ResidualMedianPx) ? a.ResidualMedianPx : 1e5);
 
-    /// <summary>Quellen lesen (parallel, höchstens 4 zugleich); <paramref name="only"/>: nur diese Stellen (Rendern), übrige leer.</summary>
-    private static List<SourceImage> ReadSources(IReadOnlyList<SourceSpec> specs, int decodeEdge, Action<WorkerStep, int, int> progress, CancellationToken ct, HashSet<int>? only = null)
+    /// <summary>
+    /// Quellen lesen (parallel, höchstens 4 zugleich; DNG in voller Auflösung höchstens 2 — jede Entwicklung braucht ≈ 0,5 GB);
+    /// <paramref name="only"/>: nur diese Stellen (Rendern), übrige leer. <paramref name="sixteen"/>: DNG in 16 bit (Rendern).
+    /// </summary>
+    private static List<SourceImage> ReadSources(IReadOnlyList<SourceSpec> specs, int decodeEdge, Action<WorkerStep, int, int> progress, CancellationToken ct, HashSet<int>? only = null,
+        RawDevelopSpec? development = null, bool sixteen = false)
     {
         var result = new SourceImage?[specs.Count];
         var done = 0;
+        var heavyRaw = decodeEdge == 0 && specs.Any(s => Lumora.Imaging.Protocol.Raw.RawFormats.IsRaw(s.Path));
         try
         {
-            Parallel.For(0, specs.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, WorkerThreads.Count), CancellationToken = ct }, i =>
+            Parallel.For(0, specs.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(heavyRaw ? 2 : 4, WorkerThreads.Count), CancellationToken = ct }, i =>
             {
                 var spec = specs[i];
                 if (only is not null && !only.Contains(i))
@@ -196,8 +301,7 @@ internal sealed class PanoramaJobs : IDisposable
                     return;
                 }
 
-                var hints = new SourceMeta { Focal35 = spec.Focal35, GimbalYaw = spec.GimbalYaw, GimbalPitch = spec.GimbalPitch, GimbalRoll = spec.GimbalRoll };
-                result[i] = WicSourceDecoder.Read(spec.Index, spec.Path, decodeEdge, hints);
+                result[i] = SourceReader.Read(spec, decodeEdge, development, sixteen, ct);
                 progress(WorkerStep.Load, Interlocked.Increment(ref done), only?.Count ?? specs.Count);
             });
         }
@@ -318,10 +422,61 @@ internal sealed class PanoramaJobs : IDisposable
         _look = null;
     }
 
+    private void DisposePending()
+    {
+        _pending?.Dispose();
+        _pending = null;
+    }
+
     public void Dispose()
     {
         DisposeLook();
         DisposeSources();
+        DisposePending();
+    }
+
+    /// <summary>Fertiges Bild, das auf gefüllte Ausschnitte wartet (Rendern mit Füllen außerhalb).</summary>
+    private sealed class PendingRender(ComposeOutcome outcome, RenderRequest request, List<GapPatch> patches, Stopwatch clock) : IDisposable
+    {
+        public ComposeOutcome Outcome { get; } = outcome;
+
+        public RenderRequest Request { get; } = request;
+
+        public List<GapPatch> Patches { get; } = patches;
+
+        public Stopwatch Clock { get; } = clock;
+
+        public void Dispose()
+        {
+            Outcome.Dispose();
+            foreach (var p in Patches)
+            {
+                foreach (var file in new[] { p.Spec.ImagePath, p.Spec.MaskPath, p.Spec.OutputPath })
+                {
+                    try
+                    {
+                        File.Delete(file);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // Temp-Ordner des Katalogs, wird mit der Sitzung geräumt
+                    }
+                }
+            }
+
+            try
+            {
+                var dir = Request.OutputPath + ".fill";
+                if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
+                {
+                    Directory.Delete(dir);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // wie oben
+            }
+        }
     }
 
     /// <summary>Letzte Vorschau vor Tonwert-Angleich und Farbverstärkung, mit allem, was das Neu-Tonen braucht.</summary>

@@ -22,7 +22,9 @@ internal static class JpegOutput
             Directory.CreateDirectory(dir);
         }
 
-        if (!Cv2.ImEncode(".jpg", image, out var buffer, [(int)ImwriteFlags.JpegQuality, Math.Clamp(quality, 1, 100)]))
+        // 16-bit-Kette (DNG, Stufe 3): JPEG bleibt 8 bit — erst hier gewandelt
+        using var eight = image.Depth() == MatType.CV_16U ? Panorama.Depth.To8(image) : null;
+        if (!Cv2.ImEncode(".jpg", eight ?? image, out var buffer, [(int)ImwriteFlags.JpegQuality, Math.Clamp(quality, 1, 100)]))
         {
             throw new WorkerException(WorkerErrorCode.WriteFailed, "JPEG-Kodierung fehlgeschlagen.");
         }

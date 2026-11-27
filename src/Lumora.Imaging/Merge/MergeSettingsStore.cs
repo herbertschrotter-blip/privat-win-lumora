@@ -17,13 +17,18 @@ public interface IMergeSettingsStore
 
     /// <summary>Merkt die zuletzt gewählte Farbverstärkung in Prozent (0–150; Vorauswahl beim nächsten Mal).</summary>
     Task RememberColorBoostAsync(int percent, CancellationToken ct = default);
+
+    /// <summary>Merkt Quelle, Format und Größe (Stufe 3; null = unverändert) — ohne die übrigen Einstellungen anzufassen.</summary>
+    Task RememberChoicesAsync(MergeSourceChoice? source, MergeOutputFormat? format, MergeSize? size, CancellationToken ct = default)
+        => Task.CompletedTask;
 }
 
 /// <summary>
 /// Settings-Tabelle des Katalogs (je Sitzung, also auch in der versteckten Bibliothek getrennt): <c>merge.panorama.sphereForm</c>
 /// (<c>Band</c> | <c>Full</c>, beim ersten Mal Band), <c>merge.location</c>, <c>merge.subfolder</c>, <c>merge.suffix.panorama</c>,
 /// <c>merge.jpegQuality</c>, <c>merge.copyTags</c>, <c>merge.copyRating</c>, <c>merge.droneOneUp</c>, <c>merge.colorBoost</c> (Prozent 0–150,
-/// beim ersten Mal 100).
+/// beim ersten Mal 100); Stufe 3: <c>merge.source</c> (<c>Auto</c> | <c>Jpeg</c> | <c>Raw</c>, Standard Auto), <c>merge.format</c>
+/// (<c>Jpeg</c> | <c>Tiff16</c>, Standard Jpeg), <c>merge.size</c> (<c>Full</c> | <c>K16</c> | <c>K8</c>, Standard Full — Abnahme Nr. 11).
 /// </summary>
 public sealed class MergeSettingsStore(ILibraryContextFactory factory) : IMergeSettingsStore
 {
@@ -36,8 +41,11 @@ public sealed class MergeSettingsStore(ILibraryContextFactory factory) : IMergeS
     public const string CopyRatingKey = "merge.copyRating";
     public const string DroneOneUpKey = "merge.droneOneUp";
     public const string ColorBoostKey = "merge.colorBoost";
+    public const string SourceKey = "merge.source";
+    public const string FormatKey = "merge.format";
+    public const string SizeKey = "merge.size";
 
-    private static readonly string[] Keys = [SphereFormKey, LocationKey, SubfolderKey, PanoramaSuffixKey, JpegQualityKey, CopyTagsKey, CopyRatingKey, DroneOneUpKey, ColorBoostKey];
+    private static readonly string[] Keys = [SphereFormKey, LocationKey, SubfolderKey, PanoramaSuffixKey, JpegQualityKey, CopyTagsKey, CopyRatingKey, DroneOneUpKey, ColorBoostKey, SourceKey, FormatKey, SizeKey];
 
     public async Task<MergeSettings> LoadAsync(CancellationToken ct = default)
     {
@@ -53,7 +61,10 @@ public sealed class MergeSettingsStore(ILibraryContextFactory factory) : IMergeS
             ReadBool(rows, CopyTagsKey, d.CopyCommonTags),
             ReadBool(rows, CopyRatingKey, d.CopyRating),
             ReadBool(rows, DroneOneUpKey, d.DroneFolderOneUp),
-            rows.TryGetValue(ColorBoostKey, out var c) && int.TryParse(c, NumberStyles.Integer, CultureInfo.InvariantCulture, out var boost) ? ClampBoost(boost) : d.ColorBoost);
+            rows.TryGetValue(ColorBoostKey, out var c) && int.TryParse(c, NumberStyles.Integer, CultureInfo.InvariantCulture, out var boost) ? ClampBoost(boost) : d.ColorBoost,
+            ReadEnum(rows, SourceKey, d.Source),
+            ReadEnum(rows, FormatKey, d.Format),
+            ReadEnum(rows, SizeKey, d.Size));
     }
 
     public async Task SaveAsync(MergeSettings settings, CancellationToken ct = default)
@@ -70,7 +81,34 @@ public sealed class MergeSettingsStore(ILibraryContextFactory factory) : IMergeS
         await UpsertAsync(ctx, CopyRatingKey, settings.CopyRating ? "true" : "false", ct).ConfigureAwait(false);
         await UpsertAsync(ctx, DroneOneUpKey, settings.DroneFolderOneUp ? "true" : "false", ct).ConfigureAwait(false);
         await UpsertAsync(ctx, ColorBoostKey, ClampBoost(settings.ColorBoost).ToString(CultureInfo.InvariantCulture), ct).ConfigureAwait(false);
+        await UpsertAsync(ctx, SourceKey, settings.Source.ToString(), ct).ConfigureAwait(false);
+        await UpsertAsync(ctx, FormatKey, settings.Format.ToString(), ct).ConfigureAwait(false);
+        await UpsertAsync(ctx, SizeKey, settings.Size.ToString(), ct).ConfigureAwait(false);
         await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task RememberChoicesAsync(MergeSourceChoice? source, MergeOutputFormat? format, MergeSize? size, CancellationToken ct = default)
+    {
+        if (source is null && format is null && size is null)
+        {
+            return;
+        }
+
+        await using var ctx = factory.Create();
+        if (source is { } s)
+        {
+            await UpsertAsync(ctx, SourceKey, s.ToString(), ct).ConfigureAwait(false);
+        }
+
+        if (format is { } f)
+        {
+            await UpsertAsync(ctx, FormatKey, f.ToString(), ct).ConfigureAwait(false);
+        }
+
+        if (size is { } z)
+        {
+            await UpsertAsync(ctx, SizeKey, z.ToString(), ct).ConfigureAwait(false);
+        }
     }
 
     public async Task RememberSphereFormAsync(MergeSphereForm form, CancellationToken ct = default)
@@ -108,8 +146,8 @@ public sealed class MergeSettingsStore(ILibraryContextFactory factory) : IMergeS
 /// <summary>Zielname und Zielordner des Ergebnisses (ADR-0078 Punkt 10): <c>&lt;erstes Bild&gt;_panorama.jpg</c> neben dem ersten Einzelbild.</summary>
 public static partial class MergeNaming
 {
-    /// <summary>Gewünschter Zielpfad (Nummerierung bei belegtem Namen macht die Datei-Operation).</summary>
-    public static string TargetPath(string firstFolder, string firstName, MergeSettings settings)
+    /// <summary>Gewünschter Zielpfad (Nummerierung bei belegtem Namen macht die Datei-Operation); <paramref name="extension"/> „.jpg“ bzw. „.tif“.</summary>
+    public static string TargetPath(string firstFolder, string firstName, MergeSettings settings, string extension = ".jpg")
     {
         ArgumentNullException.ThrowIfNull(settings);
         var folder = firstFolder;
@@ -123,7 +161,7 @@ public static partial class MergeNaming
             folder = Path.Combine(folder, CleanFolderName(settings.SubfolderName));
         }
 
-        return Path.Combine(folder, Path.GetFileNameWithoutExtension(firstName) + CleanSuffix(settings.PanoramaSuffix) + ".jpg");
+        return Path.Combine(folder, Path.GetFileNameWithoutExtension(firstName) + CleanSuffix(settings.PanoramaSuffix) + extension);
     }
 
     /// <summary>Unterordner-Name ohne Pfadteile und ungültige Zeichen (leer → „zusammengefügt“).</summary>

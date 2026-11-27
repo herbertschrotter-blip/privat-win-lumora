@@ -3,6 +3,38 @@
 Alle nennenswerten Änderungen an Lumora (bis 0.2.48 „PhotoViewer V3“). Format: `[Version] — Datum`, oberster Eintrag = aktuelle Version
 (Versionsquelle für das Commit-Profil in `CLAUDE.md`).
 
+## [0.5.56] — 2026-11-27
+
+### Imaging — Panorama Stufe 3 Teil A: DNG 16 bit, TIFF, Größe, Lückenfüllung (ADR-0078 Nachtrag 0.5.56)
+- **DNG über die eigene 16-bit-Entwicklung** im Hilfsprozess (ohne WIC): Rohwerte direkt aus der Datei (unkomprimiert, 2 × 2-Bayer,
+  Streifen oder Kacheln), gemeinsamer Weißabgleich und gemeinsame Belichtung der Serie, kantenbewusstes Entmosaiken, GainMap und
+  Verzeichnung aus den Opcodes, Lichter-Rekonstruktion ohne Farbstich, Farbe nach der DNG-Spezifikation samt **Kameraprofil**
+  (HueSatMap — der Himmel der Drohne ist jetzt blau statt lavendel), Schulter, Grundkurve, Schärfung, Ausrichtung. Drohnen-Ordner nur
+  mit DNG lassen sich damit zusammenfügen — Ein-Klick und Stapel eingeschlossen. Andere Rohformate und nicht unterstützte DNG liest die
+  Raw-Bilderweiterung (8 bit, Hinweis), sonst bleiben sie mit Grund draußen.
+- **16 bit bis zur Ausgabe:** DNG-Quellen rendern Belichtung, Überblenden (14 bit), Füllen, Tonwert-Angleich und Farbverstärkung in 16 bit;
+  die Vorschau bleibt 8 bit.
+- **Quelle Automatisch / JPEG / RAW** (`MergeOptions.Source`, Einstellung `merge.source`): RAW und JPEG desselben Fotos zählen einmal;
+  Automatisch nimmt RAW, wenn alle Fotos ein unterstütztes DNG haben, sonst JPEG; Gründe als Hinweise.
+- **Ausgabe TIFF 16 bit** wahlweise neben JPEG (`merge.format`): unkomprimiert mit sRGB-Profil, EXIF/GPS/XMP werden angehängt, ohne die
+  Bilddaten zu lesen; über 4 GB wählt der Hilfsprozess die größte passende Stufe.
+- **Größe voll / 16K / 8K** (`merge.size`) mit Schätzung je Größe (machbar ja/nein mit Grund und Zahl, Speicher in 16 bit).
+- **Lücken füllen** und Zenit/Nadir der 2 : 1-Kugel mehrstufig (Bildpyramide, Pole als Blick nach oben/unten) statt „Spalte
+  fortsetzen“; mit dem LaMa-Modell aus „Foto verbessern“, wenn es geladen ist — der Hilfsprozess lagert verkleinerte Ausschnitte aus und
+  setzt sie weich wieder ein.
+- **Probe-Vorschau für die Serien-Leiste** (Dienst für Teil B): Mini-Panorama aus den Vorschaubildern, nie aus den Originalen, im
+  Vorschaubild-Ordner des Katalogs zwischengespeichert, ungültig bei geänderter Serie, mit der Serie aufgeräumt, ohne Vorrang.
+- **Fehler behoben (seit 0.5.46):** Reichte der Arbeitsspeicher für volle Auflösung nicht, fand die Suche nach der nächsten kleineren
+  Stufe immer wieder dieselbe — der Rechen-Prozess hing bis zur Stille-Grenze (10 min), die Schätzung im Fenster ebenso.
+- **Weniger Arbeitsspeicher beim Rendern** (auch mit JPEG-Quellen): die Belichtungskarte der Blöcke entsteht zeilenweise statt als
+  Gleitkomma-Bild in voller Teilgröße, das Überblenden wandelt ohne zweite Kopie — Spitze einer Drohnen-Kugel aus DNG 7,7 → 7,1–7,3 GB
+  (die 16-bit-Quellen werden nicht doppelt gehalten, sie sind nur doppelt so groß wie in 8 bit).
+- Messung an echten Drohnen-DNG (nur lesend, außerhalb des Repos): Laufzeit, Speicherspitze, Prüfung und Farbkennzahlen im ADR;
+  Stapel über alle 15 Kugel-Sätze ohne Absturz. Mess-Harness `tests/Lumora.PerfTests` (`stufe3-messung`).
+- Tests: synthetische DNG zur Laufzeit (Farbe, Weißabgleich der Serie, 16 bit, Lichter, GainMap, Ausrichtung, Kameraprofil, Big
+  Endian), Kette in 16 bit und TIFF, TIFF-Grenze und Speicher-Budget, Füllen ohne harte Kanten, LaMa-Ersatz, Dienst Ende-zu-Ende (TIFF
+  mit Metadaten, Quelle Automatisch/JPEG/RAW, Ein-Klick und Stapel mit DNG-Serien), Probe-Vorschau, TIFF-Metadaten (Services).
+
 ## [0.5.55] — 2026-11-26
 
 ### Docs — Abnahme Serien Stufe 2 (ADR-0078 „Abnahme Stufe 2 — 2026-11-26“)

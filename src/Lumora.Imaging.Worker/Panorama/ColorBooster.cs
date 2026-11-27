@@ -70,9 +70,10 @@ internal static class ColorBooster
             return null;
         }
 
-        if (bgr.Type() != MatType.CV_8UC3)
+        var sixteen = bgr.Type() == MatType.CV_16UC3;
+        if (bgr.Type() != MatType.CV_8UC3 && !sixteen)
         {
-            throw new ArgumentException("Erwartet 8-bit BGR.", nameof(bgr));
+            throw new ArgumentException("Erwartet BGR mit 8 oder 16 bit.", nameof(bgr));
         }
 
         p ??= ColorBoostParams.Default;
@@ -89,6 +90,15 @@ internal static class ColorBooster
             var n = Math.Min(strip, rows - y0);
             using var view = new Mat(bgr, new Rect(0, y0, cols, n));
             using var lab = new Mat();
+            if (sixteen)
+            {
+                // gewünschte Verstärkung aus dem 8-bit-Lab (glatte Funktion), angewandt auf die 16-bit-Werte
+                using var eight = Depth.To8(view);
+                Cv2.CvtColor(eight, lab, ColorConversionCodes.BGR2Lab);
+                ApplyStrip16(view, lab, n, cols, abGain, lWeight, bounds);
+                continue;
+            }
+
             Cv2.CvtColor(view, lab, ColorConversionCodes.BGR2Lab);
             ApplyStrip(view, lab, n, cols, abGain, lWeight, bounds);
         }
@@ -136,6 +146,47 @@ internal static class ColorBooster
                 px[0] = ToSrgb(luminance + gain * db);
                 px[1] = ToSrgb(luminance + gain * dg);
                 px[2] = ToSrgb(luminance + gain * dr);
+            }
+        });
+    }
+
+    private static unsafe void ApplyStrip16(Mat view, Mat lab, int rows, int cols, float[] abGain, float[] lWeight, (float Low, float High) bounds)
+    {
+        var vp = (byte*)view.Data;
+        var lp = (byte*)lab.Data;
+        long vs = view.Step(), ls = lab.Step();
+        var lin = Srgb16.ToLinear;
+        Parallel.For(0, rows, new ParallelOptions { MaxDegreeOfParallelism = WorkerThreads.Count }, y =>
+        {
+            var row = (ushort*)(vp + y * vs);
+            var labRow = lp + y * ls;
+            for (var x = 0; x < cols; x++)
+            {
+                var q = labRow + x * 3;
+                var extra = abGain[(q[1] << 8) | q[2]] * lWeight[q[0]];
+                if (extra <= 0)
+                {
+                    continue;
+                }
+
+                var px = row + x * 3;
+                float b = lin[px[0]], g = lin[px[1]], r = lin[px[2]];
+                var luminance = 0.0722f * b + 0.7152f * g + 0.2126f * r;
+                float db = b - luminance, dg = g - luminance, dr = r - luminance;
+                var limit = float.MaxValue;
+                limit = Math.Min(limit, Headroom(luminance, db, bounds));
+                limit = Math.Min(limit, Headroom(luminance, dg, bounds));
+                limit = Math.Min(limit, Headroom(luminance, dr, bounds));
+                var room = limit - 1f;
+                if (room <= 1e-4f)
+                {
+                    continue;
+                }
+
+                var gain = 1f + room * (1f - MathF.Exp(-extra / room));
+                px[0] = Srgb16.FromLinear(luminance + gain * db);
+                px[1] = Srgb16.FromLinear(luminance + gain * dg);
+                px[2] = Srgb16.FromLinear(luminance + gain * dr);
             }
         });
     }

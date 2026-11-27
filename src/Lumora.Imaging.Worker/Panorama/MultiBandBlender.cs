@@ -6,6 +6,8 @@ namespace Lumora.Imaging.Worker.Panorama;
 /// Mehrband-Überblendung wie cv::detail::MultiBandBlender (CPU-Pfad, Port aus Spike 20): Laplace-Pyramide in CV_16SC3,
 /// Gewichte als Gauß-Pyramide in CV_32F, Ränder auf Vielfache von 2^Bänder ausgerichtet, Normierung je Ebene, Rückaufbau.
 /// Die Bänder erhalten den Kontrast: hohe Frequenzen wechseln an der Naht hart, nur tiefe Frequenzen werden breit gemischt.
+/// 16 bit (DNG-Quellen, Stufe 3): die Pyramide bleibt CV_16S, die Bilder gehen mit 14 bit hinein (× ¼) — so passen die Laplace-Ebenen
+/// und die Summen an den Nähten (Gewichte bis ≈ 2) ohne Überlauf, bei 64-facher Genauigkeit gegenüber 8 bit; heraus kommt 16 bit.
 /// </summary>
 internal sealed class MultiBandBlender : IDisposable
 {
@@ -14,9 +16,14 @@ internal sealed class MultiBandBlender : IDisposable
     private readonly Rect _dstRoiFinal;
     private readonly Mat?[] _lap;
     private readonly Mat?[] _wts;
+    private readonly bool _sixteen;
 
-    public MultiBandBlender(Rect dst, int numBands)
+    /// <summary>Faktor 16 bit → Pyramide (14 bit).</summary>
+    internal const double In16 = 0.25;
+
+    public MultiBandBlender(Rect dst, int numBands, bool sixteen = false)
     {
+        _sixteen = sixteen;
         _dstRoiFinal = dst;
         double maxLen = Math.Max(dst.Width, dst.Height);
         _nb = Math.Max(1, Math.Min(numBands, (int)Math.Ceiling(Math.Log(maxLen) / Math.Log(2))));
@@ -42,6 +49,7 @@ internal sealed class MultiBandBlender : IDisposable
         return Math.Max(1, (int)Math.Ceiling(Math.Log(Math.Max(2, blendWidth)) / Math.Log(2)) - 1);
     }
 
+    /// <summary>Teilbild einarbeiten; ein 16-bit-Teilbild wird dabei umgewandelt (danach nicht mehr verwenden).</summary>
     public unsafe void Feed(Mat img, Mat mask, Point tl)
     {
         var m = 1 << _nb;
@@ -62,11 +70,21 @@ internal sealed class MultiBandBlender : IDisposable
         brNew.Y -= dy;
         int top = tl.Y - tlNew.Y, left = tl.X - tlNew.X, bottom = brNew.Y - tl.Y - img.Rows, right = brNew.X - tl.X - img.Cols;
 
-        // Laplace-Pyramide des Bildes (wie createLaplacePyr, 8U-Pfad)
+        // Laplace-Pyramide des Bildes (wie createLaplacePyr, 8U-Pfad; 16 bit als 14 bit in CV_16S)
         var srcLap = new Mat[_nb + 1];
         using (var withBorder = new Mat())
         {
-            Cv2.CopyMakeBorder(img, withBorder, top, bottom, left, right, BorderTypes.Reflect);
+            if (Depth.Is16(img))
+            {
+                // an Ort und Stelle (der Aufrufer gibt das Teilbild nach Feed frei): kein zweites 16-bit-Teilbild nebenher
+                img.ConvertTo(img, MatType.CV_16SC3, In16);
+                Cv2.CopyMakeBorder(img, withBorder, top, bottom, left, right, BorderTypes.Reflect);
+            }
+            else
+            {
+                Cv2.CopyMakeBorder(img, withBorder, top, bottom, left, right, BorderTypes.Reflect);
+            }
+
             var current = withBorder;
             Mat? downNext = new Mat();
             Cv2.PyrDown(withBorder, downNext);
@@ -170,7 +188,7 @@ internal sealed class MultiBandBlender : IDisposable
 
     private static short Sat(int v) => (short)(v > short.MaxValue ? short.MaxValue : v < short.MinValue ? short.MinValue : v);
 
-    /// <summary>Normieren und Pyramide zurückbauen; liefert Bild (8UC3) und Maske der gedeckten Pixel.</summary>
+    /// <summary>Normieren und Pyramide zurückbauen; liefert Bild (8UC3 bzw. 16UC3) und Maske der gedeckten Pixel.</summary>
     public unsafe (Mat Img, Mat Mask) Blend()
     {
         const float eps = 1e-5f;
@@ -213,7 +231,14 @@ internal sealed class MultiBandBlender : IDisposable
         var res = new Mat();
         using (var view = new Mat(_lap[0]!, new Rect(0, 0, _dstRoiFinal.Width, _dstRoiFinal.Height)))
         {
-            view.ConvertTo(res, MatType.CV_8U);
+            if (_sixteen)
+            {
+                view.ConvertTo(res, MatType.CV_16U, 1 / In16);
+            }
+            else
+            {
+                view.ConvertTo(res, MatType.CV_8U);
+            }
         }
 
         var mask = new Mat();

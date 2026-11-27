@@ -595,6 +595,8 @@ der Erkennung und dem Stapel (Stufe 2) bequem abarbeiten, und RAW, 16K und „Vo
 > Einzelbild-Werkzeuge Geraderichten, Perspektive und Himmel kommen nach Stufe 6. Stufe 1 ist gebaut (0.5.46 Teil A, 0.5.47
 > Teil B), Stufe 2 ebenso (0.5.52 Teil A: Erkennung, Schema, Hintergrund, Dienste — Nachtrag 0.5.52; 0.5.53 Teil B: Oberfläche —
 > Nachtrag 0.5.53, Befunde 0.5.54) und von Herbert am 2026-11-26 abgenommen (Abschnitt „Abnahme Stufe 2 — 2026-11-26“ am Ende).
+> Stufe 3 ist dreigeteilt: Teil A (ohne Oberfläche — eigene 16-bit-Entwicklung der DNG, TIFF 16 bit, Größenwahl, Lückenfüllung mit
+> LaMa, Probe-Vorschau als Dienst) gebaut in 0.5.56 (Nachtrag 0.5.56), Teil B (Oberfläche) und Teil C (Hugin) folgen.
 
 ### 20. Ausblick (nicht Teil dieses Vorhabens)
 
@@ -1550,3 +1552,213 @@ Galerie und Lightbox nach Herberts Test nicht spürbar gebremst.
 Offen aus Stufe 2 (nicht Teil der Abnahme, Nachtrag 0.5.53 Nr. 19 und 0.5.54 Nr. 12): falsch zugeordnete eigene Ergebnis-Datei
 lösen, Arten und Zustand im intelligenten Album speichern, Serien im Rechtsklick der Lightbox, Titelkachel nach dem Zusammenfügen
 als Ergebnis, Untermenü „Bearbeiten ▸“ oben ohne Rand (am echten Bildschirm zu prüfen). Die Probe-Vorschau gehört zu Stufe 3.
+
+## Nachtrag 0.5.56 — Bau Stufe 3 Teil A (Claude; DNG 16 bit, TIFF, Größe, Lückenfüllung, Probe-Vorschau)
+
+Stufe 3 („Panorama vollständig“) ist dreigeteilt: **Teil A** (dieser Nachtrag) baut alles ohne Oberfläche, **Teil B** Fenster
+(Quelle, Format, Größe), Einstellungs-Seite und die Probe-Vorschau in der Serien-Leiste auf den Schnittstellen unten (Nr. 13),
+**Teil C** später Hugin (Abnahme Nr. 2). Anlass: Die 38 Drohnen-Ordner des Katalogs (Abnahme Stufe 2) enthalten nur DNG — Ein-Klick und
+Stapel liefen für sie bisher ins Leere (Nachtrag 0.5.46 Nr. 10). Entscheidungen beim Bau, wo der Text oben offen war oder abweicht:
+
+1. **Die DNG der Drohne (nur den Dateikopf gelesen, eine Datei je Ordner):** 5 568 × 3 648, 16 bit, unkomprimiert, ein Streifen,
+   Bayer RGGB, aktive Fläche ab Spalte 96 (5 472 × 3 648), Standard-Zuschnitt 5 464 × 3 640, Schwarzwert 4 096 je Stelle (12-bit-Daten
+   × 16), Weiß 65 535; ColorMatrix1 (Normlicht A) und ColorMatrix2 (D65), Kamera-Neutral, **Kameraprofil mit HueSatMap 18 × 6 × 1 je
+   Lichtart** (keine ForwardMatrix, keine LookTable), Opcode-Liste 3 mit GainMap und WarpRectilinear, Ausrichtung 1, Brennweite KB 28 mm,
+   Gimbal im XMP von IFD0.
+2. **DNG-Kopf (`DngHeader`) in `Lumora.Imaging.Protocol.Raw` (Abweichung: das Projekt war nur Nachrichten).** Lumora (Analyse:
+   „unterstütztes DNG?“) und der Hilfsprozess (Entwicklung) brauchen dieselbe Regel; das Projekt bleibt ohne Abhängigkeiten, liest nur
+   den Kopf (wenige KB) und wirft nie. Unterstützt: unkomprimiert, 8 oder 16 bit, 2 × 2-Bayer (RGGB/BGGR/GRBG/GBRG), Streifen oder
+   Kacheln, Intel oder Motorola, Rohbild in IFD0 oder SubIFD, Linearisierungstabelle, Schwarzwert je Wiederholstelle plus Zeilen-/
+   Spaltenversatz, aktive Fläche, Standard-Zuschnitt. Sonst ein Grund-Code (`compression:7` verlustfrei JPEG, `linear-raw`, `bits:12`
+   gepackt, `cfa`, `planar`, `no-color`, `no-white`, `no-raw`, `header`). `RawFormats` ist die gemeinsame Liste der Rohformate.
+3. **Eigene 16-bit-Entwicklung (`Worker/Raw`, WIC-frei, Port aus Spike 20):** Rohwerte zeilenweise aus der Datei, Linearisierung,
+   Schwarz-/Weißwert, **gemeinsamer Weißabgleich**, GainMap der Liste 2 (Rohbild), Entmosaiken (OpenCV kantenbewusst, 16 bit; für die
+   Vorschau 2 × 2 zusammengefasst und verkleinert — 8 bit), Reißverschluss am Rand gesättigter Flächen per 3 × 3-Median,
+   **Lichter-Rekonstruktion** (Farbverhältnisse aus hellen, ungesättigten Nachbarn per Push-Pull — kein Magenta/Cyan; nach Neutral
+   nur, wo alle drei Kanäle sättigen, z. B. die Sonne — **Abweichung vom Spike**, Nr. 16), GainMap der Liste 3 je Ebene, **Farbe nach der DNG-Spezifikation** (Weißpunkt aus dem
+   Kamera-Neutral iterativ, Farbtemperatur nach Robertson, ColorMatrix bzw. ForwardMatrix nach Kehrwert der Temperatur zwischen beiden
+   Lichtarten gemischt, Analog-Balance und Kalibrierung, Bradford nach D50) in **ProPhoto linear**, dort das **Kameraprofil
+   (HueSatMap, gemischt wie die Matrizen; LookTable nach der Belichtung)** — der offene Punkt aus Spike 20 („Himmel lavendel“) —, dann
+   die Belichtung der Serie, sRGB linear (außerhalb von sRGB zur Leuchtdichte hin entsättigt), **farbtonerhaltende Schulter** (ab 0,8),
+   sRGB-Gamma und **sanftes S (a = 0,2)** wie Spike 20 und die Kalibrierung von Stufe 1, Farbrauschminderung (Cr/Cb, σ 1,5),
+   **WarpRectilinear** (Verzeichnung, Lanczos4; Abweichung vom Spike, der sie in die Projektion rechnete — so bleibt die Kette
+   unverändert, die Restverzeichnung k1/k2 schätzt sie wie bei JPEG), Standard-Zuschnitt, **Ausrichtung**, **Schärfung** nur in voller
+   Auflösung (Unschärfemaske σ 0,9 px, 70 %, Schwelle 3/255, Überschwinger auf die 3 × 3-Nachbarschaft begrenzt — Spike 20).
+4. **Entwicklung der Serie (`RawDevelopSpec`):** Weißabgleich = Median der Kamera-Neutrale aller DNG, Belichtung je Bild nach EXIF
+   (Zeit · ISO / Blende²) gegenüber dem Median, gemeinsame Belichtung aus einer Stichprobe der Rohwerte (jede 16. Zeile/Spalte, Median
+   des größten Kanals → 0,10 linear, 0,7…3). Der Hilfsprozess bestimmt sie beim Ausrichten und meldet sie (`EstimateResult.Development`);
+   sie steht im Rezept und geht ins Rendern — volle Auflösung und „Neu berechnen…“ haben dieselbe Farbe wie die Vorschau.
+5. **Rückfall:** nicht unterstützte DNG und andere Rohformate liest die **Raw-Bilderweiterung** gezielt über ihre CLSID (WPF nähme bei DNG
+   den eingebauten Decoder mit der 960 × 640-Vorschau), 8 bit, Ausrichtung aus dem Kopf; fehlt sie, ist die Quelle nicht lesbar
+   (Zustand `Raw`, Grund). Ob sie da ist, meldet der Hilfsprozess (`CapabilitiesRequest` → `MergeAvailability.RawCodec`).
+6. **16 bit durch die Kette (Rendern):** Liest eine Quelle selbst entwickelt, rechnet die ganze Kette 16 bit; 8-bit-Quellen derselben
+   Auswahl werden gestreckt (× 257). 16 bit: Photometrie, Belichtung in Blöcken (angewandt), Verzerren, Überblenden, Füllen,
+   Tonwert-Angleich (Lab in Gleitkomma, Kurve zwischen den 256 Stützstellen), Farbverstärkung (gewünschte Verstärkung aus dem 8-bit-Lab,
+   angewandt im linearen Licht mit 16-bit-Tabellen), Ausgabe. **8 bit bleiben**, was nur misst: Naht-Maßstab (Graph-Cut, Blockverstärkung
+   berechnen), Schärfekarte und Entgeisterung (auf 8-bit-Stufen skaliert), Tonwert-Statistik, die Vorschau. **Überblenden mit 14 bit**
+   (Abweichung von „16 bit“): Die Laplace-Pyramide bleibt CV_16S, die Bilder gehen × ¼ hinein — so passen Ebenen und Nahtsummen
+   (Gewichte bis ≈ 2) ohne Überlauf; 64-mal feiner als 8 bit, mehr als die 12 bit der Drohne, ohne den Speicher einer 32-bit-Pyramide.
+   JPEG wird erst beim Schreiben 8 bit.
+7. **Quelle wählen (`MergeOptions.Source`, null = Einstellung):** Ein RAW und sein JPEG (gleicher Ordner, gleicher Namensstamm) sind
+   **ein** Foto; fehlende Geschwister holt die Analyse aus dem Katalog. **Automatisch = RAW, wenn für alle eingebundenen Fotos ein
+   unterstütztes DNG da ist, sonst JPEG** — gemischt sprängen Farbe (eigene Entwicklung gegen Kamera-JPEG) und Genauigkeit an den Nähten.
+   JPEG/RAW gilt je Foto mit beiden Fassungen; ein RAW ohne JPEG ist immer RAW (eigene Entwicklung, sonst Raw-Bilderweiterung, sonst
+   nicht lesbar). Ein DNG nur in OneDrive gilt bis zum Download als entwickelbar (der Kopf wird nie gelesen); der Hilfsprozess entscheidet
+   endgültig (`EstimateResult.Sources`). Eine andere Quelle liest andere Dateien — die Sitzung richtet neu aus. Hinweise `raw-dng:n`,
+   `raw-codec:n`, `raw-replaced:n`, `raw-excluded:n`, Satz `MergeSourceSummary.Reason` (`source:auto-raw` …).
+8. **TIFF 16 bit:** Der Hilfsprozess schreibt RGB 16 bit unkomprimiert (Streifen ≈ 1 MB, Intel) mit einem zur Laufzeit erzeugten
+   sRGB-Profil (ICC v2, keine Profildatei); Lumora hängt EXIF (Kamera, Aufnahmezeit, Zeitversatz, sRGB, Maße), das **ganze GPS-Verzeichnis
+   der Ortsquelle** (auch aus einem DNG) und XMP (CreatorTool, Verfahren, Quellenzahl, GPano bei 2 : 1) **hinten an** und stellt den
+   Zeiger im Kopf um (`MergeExifWriter.WriteTiff`) — die Bilddaten werden nie gelesen. **Kein BigTIFF** (Windows/WIC liest es nicht):
+   über 4 GiB bzw. 65 535 px Kante wählt der Hilfsprozess die größte passende Stufe (`size-reduced:tiff-size`/`tiff-edge`). Ziel
+   `<erstes Bild>_panorama.tif`; Katalog, Vorschaubild (WIC liest 48 bit), Rückgängig und „Neu aufbauen“ laufen wie bei JPEG (gleicher
+   Datei-Vorgang, keine Endungs-Regel).
+9. **Größe (`MergeSaveOptions.Size`, Einstellung `merge.size`):** Voll (Standard), 16K, 8K lange Kante (Maßstab = Kante / lange Kante,
+   nie größer als voll). `IMergePreviewSession.Estimate(format, size)` liefert je Größe machbar ja/nein mit Grund und Zahl
+   (`MergeSizeEstimate`; Speicher mit 6 Byte je Quell-Pixel bei DNG und dem 16-bit-Ergebnis, JPEG- bzw. TIFF-Kante, TIFF 4 GiB).
+   **Fehler gefunden und behoben (seit 0.5.46):** Die Suche nach der nächsten kleineren Stufe (`StepBelow(x − 1e-9)` mit Toleranz 1e-9)
+   lieferte dieselbe Stufe zurück — reichte der Speicher für volle Auflösung nicht, hing der Hilfsprozess (bis zur Stille-Grenze von
+   10 min), und die Schätzung im Fenster ebenso. Jetzt die nächste Stufe darunter; Test mit knappem Budget.
+10. **Lückenfüllung (`GapFiller`):** „Lücken füllen“ und Zenit/Nadir des 2 : 1-Bilds **mehrstufig**: gedeckte Pixel in einer Bildpyramide
+    grob nach fein in die Lücke ziehen (Push-Pull, der Rand passt stetig an), feines Korn wie in der Umgebung; auf einer Fassung ≤ 4 MP,
+    zurück in Streifen nur in die Lücken (keine Gleitkomma-Kopie in voller Größe). **Pole als Blick senkrecht nach oben bzw. unten**
+    (gnomonisch, ≤ 2 048 px) gefüllt und zurück projiziert — sonst liefe die Füllung zum Pol hin in Streifen. **LaMa**, wenn das Modell
+    `enhance.inpaint` geladen ist: Rendern mit `ExternalFill` füllt zuerst selbst, legt verkleinerte Ausschnitte (Pol-Ansichten bzw. bis
+    24 sich überlappende Kacheln, je ≤ 1 024 px, PNG; reichen 24 nicht für alle Lücken, werden die Kacheln größer statt einen Teil des
+    Rands auszulassen) in den Temp-Ordner des Katalogs und wartet (`AwaitingFill`); Lumora füllt sie über
+    den ONNX-Weg von „Foto verbessern“ (`IMergeInpainter` → `EnhanceMergeInpainter`, `IEnhanceEngineFactory`/`IEnhanceImageCodec`, ein
+    Modell-Lauf je Speichern, Grafikkarte nach `enhance.useGpu`), `FillRequest` setzt sie weich ein (Kosinus-Fenster zwischen Kacheln, vom Lückenrand her über 0,5 % der
+    kurzen Seite überblendet) und schreibt. Lumora hält nur die Ausschnitte im Speicher. Ohne Modell bzw. `UseInpaintModel = false` bleibt
+    es beim OpenCV-Füllen; nichts wird heruntergeladen.
+11. **Probe-Vorschau (`ISeriesProbePreviewService`):** Mini-Panorama (≤ 1,2 MP) aus den Vorschaubildern im Cache — eine Quelldatei wird
+    nie geöffnet, also auch kein Platzhalter; fehlen mehr als ein Drittel, „geht nicht“ mit Grund `thumbnails:n` (Vorschaubilder werden
+    dafür nicht erzeugt). Gimbal und Brennweite aus `FileCaptureDetails`, Aufnahmeart aus der Serie, Farbe kräftiger aus den
+    Einstellungen. Datei `Vorschaubilder\_series\{Bibliothek}\{Serie}_{Schlüssel}.jpg` (versteckte Bibliothek: im Container; der
+    Hilfsprozess schreibt in den Temp-Ordner, Lumora verschiebt); Schlüssel =
+    Signatur, Zahl, Fotos samt Vorschaubild ja/nein, Aufnahmeart, Änderungszeit — jede Änderung macht sie ungültig, ältere Fassungen
+    derselben Serie werden ersetzt, Dateien entfernter Serien räumt `CleanupAsync` (auch nach `SeriesChangedMessage`) weg. Nur auf
+    Abruf, eine zur Zeit, zwei Threads, niedrige Priorität, kein schwerer Lauf; wartet, solange der Benutzer auf ein Rechnen wartet
+    (`IForegroundWork`). Zustand None / Running / Ready / Failed mit Grund, Ereignis `Changed`.
+12. **Einstellungen:** `merge.source` (Auto), `merge.format` (Jpeg), `merge.size` (Full); `RememberChoicesAsync` merkt nur diese Schlüssel.
+    Protokoll-Version 3 (`fill`, `capabilities`/`capable`; Felder `Development`, `Sources`, `Format`, `Bits`, `ExternalFill`,
+    `AwaitingFill`, `FillPatches`). Rezept: `development`, `format`, `size` (ältere Rezepte: JPEG, voll).
+13. **Schnittstellen für Teil B:**
+    - `IMergeService.AnalyzeAsync(fileIds, MergeSourceChoice)` → `MergeAnalysis.Source` (`MergeSourceSummary`: Wahl, tatsächlich, Fotos,
+      mit RAW, mit DNG 16 bit, mit JPEG, `ChoiceMatters`, Satz) und je Quelle `MergeSourceInfo.Decode`/`RawFileId`/`JpegFileId`/`RawReason`;
+      `GetAvailabilityAsync` → `RawCodec`, `RawCodecVersion`; `RememberChoicesAsync(source, format, size)`.
+    - `MergeOptions.Source` (`UpdateAsync` mit anderer Quelle richtet neu aus); `MergeSaveOptions.Format`, `.Size`, `.UseInpaintModel`;
+      `MergeSaveResult.Format`, `.Bits`; `MergePreview.RenderBits`; `IMergePreviewSession.Estimate(format, size)` mit `Sizes`
+      (`MergeSizeEstimate`: Größe, Maße, Maßstab, machbar, Grund, Speicher, Platz, `SameAsFull`) und `SourceReports`
+      (`MergeSourceReport`: Leseweg, Bits, volle Maße, Rückfallgrund).
+    - `MergeSettings.Source/Format/Size`; Texte `MergeTexts.Note` für `size-reduced:tiff-size|tiff-edge`, `fill:external:n`.
+    - `ISeriesProbePreviewService.GetAsync/RequestAsync/CleanupAsync`, `Changed`, `SeriesProbe` (Zustand, Pfad, Maße, Grund-Code und
+      Satz, genutzte Vorschaubilder).
+14. **Rauchtest:** kein neuer Schritt. Teil A hat keine Oberfläche, und ein Schritt mit DNG bräuchte einen DNG-Schreiber im App-Code
+    (der Rauchtest lebt in `Lumora.Wpf`); den Weg Ende-zu-Ende prüfen die Dienst-Tests mit echtem Hilfsprozess. Der Schritt kommt mit
+    Teil B (Quelle und Format im Fenster).
+15. **Speicherspitze beim Rendern aus DNG (gemessen, Kugel-14):** 7,7 GB statt 5,5 GB mit 8-bit-Quellen. Werden die 16-bit-Quellen doppelt
+    gehalten? **Nein** — Spur je Schritt (Arbeitsspeicher des Hilfsprozesses): nach dem Lesen 3,4 GB (26 Quellen × 19,9 MP × 6 Byte =
+    3,1 GB statt 1,55 GB in 8 bit), Spitze am Anfang des Verzerrens, wenn noch alle Quellen leben und die Pyramide des Überblendens
+    (≈ 2,2 GB, unabhängig von der Bittiefe) und die ersten Teilbilder dazukommen; danach fällt er mit jeder freigegebenen Quelle. Die
+    Quellen werden in place belichtet (Photometrie) und nach ihrem letzten Teil freigegeben wie in Stufe 1. Mehr als nötig belegten
+    zwei Zwischenpuffer je Teilbild, die die 16-bit-Teile verdoppelten: die Verstärkungskarte der Blockbelichtung entstand in voller
+    Teilgröße als Gleitkomma-Bild (12 Byte je Pixel — größer als das Teilbild), und das Überblenden legte eine 14-bit-Kopie neben das
+    16-bit-Teilbild. Beides behoben (Karte zeilenweise, Umwandlung an Ort und Stelle; wirkt auch für JPEG-Quellen): 7,7 → 7,3 GB. Der
+    Rest ist die doppelte Größe der Quellen selbst — für die Genauigkeit nötig. Die Schätzung (`PeakBytes`, Nr. 9) rechnet dafür
+    8,3 GB und liegt damit sicher darüber.
+16. **Messung an echten Drohnen-DNG** (Herberts PC, Release, Hilfsprozess; nur lesend; Werkzeug `Lumora.PerfTests stufe3-messung`,
+    Bilder und Zahlen außerhalb des Repos in `werkzeuge\runs\stufe3-messung`, je Satz ein auf 3 000 px verkleinertes Ergebnis; Sätze
+    anonym „Kugel-1 … Kugel-15“, „Zylinder-1“). Volle Auflösung, JPEG, alle Kerne; „Rendern“ enthält Lesen und Entwickeln aller DNG
+    (≈ 33 s für 26 × 20 MP, zwei zugleich):
+
+    | Satz | Quellen | Leseweg | Ausrichten | Rendern voll | Spitze | Ergebnis | Datei | Prüfung |
+    |---|---|---|---|---|---|---|---|---|
+    | Kugel-14 | 26 DNG | eigene Entwicklung, 16 bit | 21,8 s / 1,87 GB | 120,4 s | 7,10 GB | 27 132 × 6 149 (167 MP) | JPEG 40,3 MB | bestanden |
+    | Kugel-14 | 26 DNG | Raw-Bilderweiterung, 8 bit | – | 108,5 s | 5,36 GB | 27 178 × 6 177 | JPEG 43,0 MB | bestanden |
+    | Kugel-15 | 26 DNG | eigene Entwicklung, 16 bit | 20,4 s / 1,85 GB | 117,8 s | 7,89 GB | 27 149 × 6 128 (166 MP) | JPEG 34,8 MB | bestanden |
+    | Kugel-15 | 26 DNG | eigene Entwicklung, **TIFF 16 bit** | – | 121,5 s | 7,58 GB | 27 148 × 6 133 | TIFF 999 MB | bestanden |
+    | Zylinder-1 | 21 DNG | eigene Entwicklung, 16 bit | 22,5 s / 1,68 GB | 120,0 s | 6,34 GB | 17 116 × 6 656 (114 MP) | JPEG 16,5 MB | bestanden |
+
+    Zum Vergleich Stufe 1 (Nachtrag 0.5.46 Nr. 8, Drohne-360-A = Kugel-14 aus 8-bit-JPEG der Spike-Entwicklung): 78,9 s / 5,5 GB. Die
+    Spitze schwankt von Lauf zu Lauf (Kugel-15: 7,07 / 7,58 / 7,89 GB; Kugel-14: 7,27 / 7,16 / 7,10 GB — Zeitpunkt der Freigaben in
+    den parallelen Teilen), die Schätzung (8,3 GB) lag immer darüber. Vorschaubild des TIFF (WIC, 48 bit): 1 770 × 400 in 1,1 s,
+    + 18 MB. Die TIFF- und die Raw-Bilderweiterungs-Zeile stammen aus einem Lauf vor der Lichter-Änderung unten (Zeit und Speicher
+    hängen nicht davon ab).
+
+    **Lichter im Gegenlicht (Abweichung von Spike 20):** In Kugel-15 (Sonne im Bild) machte der Zug nach Neutral, sobald ein zweiter
+    Kanal ≥ 85 % sättigt (Spike 20: bis 0,8), aus dem knapp gesättigten Himmel um die Sonne je Bild weiße Ellipsen mit
+    Magenta-/Cyan-Säumen — vermutlich die Form der Vignettierung, die erst danach ausgeglichen wird (GainMap der Liste 3); derselbe
+    Fehler steckt im Spike-Ergebnis
+    (Runde 2, Drohne-360-B). Verglichen an der Vorschau: 0,8 deutliche Ellipsen, 0,3 schwächer, 0 keine — die Sonne bleibt weiß (alle
+    drei Kanäle gesättigt), die Farbe kommt aus den Verhältnissen der ungesättigten Nachbarn. Gewählt: nach Neutral nur, wo alle drei
+    Kanäle sättigen. Kugel-14 (ohne Sonne) ändert sich kaum (ΔE zu Photoshop 4,25 → 4,23). Leichte lila Säume am Horizont neben der
+    Sonne bleiben (Nr. 18).
+
+    **Farbkennzahlen** (wie Nachtrag 0.5.46 Nr. 8: L*/C*/a*/b* auf 3 000 px verkleinert über gedeckte Pixel, ΔE = Abstand der
+    Mittelfarbe, abgeschnitten = Kanal 0/255 in voller Auflösung):
+
+    | Satz | Fassung | L* | L* Std | C* | a* | b* | ΔE Mittelfarbe zu Photoshop | abgeschnitten |
+    |---|---|---|---|---|---|---|---|---|
+    | Kugel-14 | Spike Runde 2 | 47,4 | 19,0 | 22,5 | 0,6 | −9,9 | 4,8 | 0,01 % |
+    | Kugel-14 | Stufe 1 Standard (Quellen: Spike-Entwicklung, 8 bit) | 43,5 | 19,0 | 31,8 | 0,8 | −10,0 | 2,7 | 0,15 % |
+    | Kugel-14 | **Stufe 3, eigene Entwicklung 16 bit** | **42,4** | **18,1** | **33,4** | **−2,2** | **−8,5** | **4,2** | **2,0 %** |
+    | Kugel-14 | Stufe 3, Raw-Bilderweiterung 8 bit | 45,7 | 19,8 | 36,1 | 1,7 | −13,6 | 3,6 | 3,1 % |
+    | Kugel-14 | Photoshop (bearbeitet) | 43,5 | 20,2 | 31,7 | −0,8 | −12,3 | 0 | 23,2 % |
+    | Kugel-15 | Spike Runde 2 | 49,7 | 23,4 | 21,0 | 1,4 | −9,3 | 6,1 | 0,00 % |
+    | Kugel-15 | **Stufe 3, eigene Entwicklung 16 bit** | **40,7** | **21,1** | **32,1** | **−0,9** | **−10,9** | **14,9** | **1,1 %** |
+    | Kugel-15 | Photoshop (bearbeitet) | 55,3 | 29,5 | 28,3 | −0,6 | −7,6 | 0 | 27,5 % |
+
+    Ergebnis: Kugel-14 trifft Helligkeit (L* 42,4 zu 43,5) und Buntheit (105 %), ist aber grüner und weniger blau als Photoshop
+    (ΔE 4,2 statt 2,7 in Stufe 1). Ursache ist das Kameraprofil (HueSatMap): ohne Profil a* −0,4 statt −2,1 bei L* + 1,8 (Vorschau
+    Kugel-15) — dafür ist der Himmel blau statt lavendel (der offene Punkt aus Spike 20). Kugel-15 ist deutlich dunkler als Photoshop
+    (L* 40,7 zu 55,3) und als der Spike (49,7): gleiche gemeinsame Belichtung wie im Spike (0,82 — die Sonne hebt den Median des
+    hellsten Kanals), das Kameraprofil kostet ≈ 1,8 L*, die Grundkurve ≈ 0,8 L*, der Rest kommt vom Tonwert-Angleich, der wie in
+    Stufe 1 der Helligkeit der Quellen folgt (der Spike hatte keinen). Die Photoshop-Fassungen sind bearbeitet. Ob die Belichtung im
+    Gegenlicht heller werden soll, urteilt Herbert an den verkleinerten Bildern (Nr. 18).
+
+    **Stapel aller 15 Kugel-Sätze** (wie der Stapel im Hintergrund: nacheinander, halbe Kerne, Hilfsprozess mit niedriger Priorität,
+    volle Auflösung, JPEG; große Ergebnisse danach gelöscht, verkleinerte behalten):
+
+    | Satz | Ausrichten | Rendern voll | zusammen | Spitze | Ergebnis | Prüfung (Rest-Abweichung, Naht-NCC) |
+    |---|---|---|---|---|---|---|
+    | Kugel-1 | 21,9 s | 126,7 s | 155,7 s | 7,13 GB | 27 146 × 6 143 | bestanden (5,0 px, 0,75) |
+    | Kugel-2 | 20,7 s | 127,0 s | 154,1 s | 7,49 GB | 27 166 × 6 141 | bestanden (3,1 px, 0,80) |
+    | Kugel-3 | 29,0 s | 125,9 s | 161,4 s | 6,95 GB | 26 976 × 6 122 | bestanden (6,9 px, 0,64) |
+    | Kugel-4 | 24,0 s | 119,5 s | 150,2 s | 7,44 GB | 27 154 × 6 153 | bestanden (2,5 px, 0,87) |
+    | Kugel-5 | 26,2 s | 131,0 s | 164,6 s | 7,17 GB | 27 290 × 6 164 | bestanden (7,2 px, 0,45) |
+    | Kugel-6 | 20,6 s | 121,7 s | 148,9 s | 7,23 GB | 27 136 × 6 166 | bestanden (3,0 px, 0,84) |
+    | Kugel-7 | 22,6 s | 116,2 s | 146,0 s | 7,06 GB | 27 134 × 6 098 | bestanden (4,6 px, 0,43) |
+    | Kugel-8 | 22,5 s | 114,5 s | 143,8 s | 6,88 GB | 27 109 × 6 141 | bestanden (3,6 px, 0,86) |
+    | Kugel-9 | 20,6 s | 113,1 s | 140,4 s | 7,67 GB | 27 163 × 6 142 | bestanden (4,2 px, 0,80) |
+    | Kugel-10 | 21,6 s | 116,5 s | 144,6 s | 7,03 GB | 27 143 × 6 137 | bestanden (2,0 px, 0,91) |
+    | Kugel-11 | 22,5 s | 116,1 s | 145,0 s | 7,28 GB | 27 129 × 6 160 | bestanden (5,6 px, 0,77) |
+    | Kugel-12 | 23,3 s | 119,6 s | 149,5 s | 7,60 GB | 27 136 × 6 141 | bestanden (3,7 px, 0,84) |
+    | Kugel-13 | 21,8 s | 119,2 s | 147,8 s | 7,51 GB | 27 124 × 6 148 | bestanden (1,5 px, 0,92) |
+    | Kugel-14 | 23,8 s | 114,9 s | 148,0 s | 7,15 GB | 27 132 × 6 149 | bestanden (1,9 px, 0,83) |
+    | Kugel-15 | 24,1 s | 119,9 s | 153,3 s | 7,30 GB | 27 149 × 6 128 | bestanden (3,9 px, 0,78) |
+
+    Kein Absturz, kein Fehler, alle 15 bestanden (26 DNG je Satz, alle eigene Entwicklung 16 bit). Gesamt 37,6 min
+    (140–165 s je Satz, im Mittel 150 s), Spitze höchstens 7,67 GB. Mit halben Kernen nicht langsamer als mit allen
+    (Kugel-14: 114,9 s gegenüber 120,4 s im Einzellauf) — die Laufzeit hängt hier kaum an der Kernzahl (Ursache nicht untersucht;
+    die DNG werden zu zweit gelesen). Danach im Mess-Ordner nur die verkleinerten Ergebnisse (22 MB).
+17. **Tests (keine externen Assets, DNG zur Laufzeit geschrieben — `SyntheticDng`: sRGB → XYZ → erfundene ColorMatrix → Mosaik RGGB,
+    Schwarzwert, optional Vignettierung + GainMap, Ausrichtung, HueSatMap, GPS, Big Endian, Kompressions-Tag):** `DngDevelopmentTests`
+    (Kopf und Gründe, Farbe ohne Kurve auf ≤ 3,5 Stufen wie das Ausgangsbild, Weißabgleich der Serie, > 600 Stufen in einem Verlauf,
+    Lichter ohne Farbstich, GainMap, Ausrichtung, Kameraprofil, Big Endian, Leseweg und Gimbal), `Stage3ChainTests` (Kette in 16 bit →
+    TIFF 48 bit mit sRGB-Profil und > 256 Stufen, JPEG aus 16 bit, TIFF-Grenze und Speicher-Budget wählen die größte passende Stufe,
+    Füllen in 8/16 bit ohne harte Kante, Pole rundum stetig, LaMa-Ausschnitte mit Ersatz weich eingesetzt und bei langen Rändern alle
+    Lücken abgedeckt, TIFF-Schreiber verlustfrei),
+    `MergeSizeTests` (16K/8K, JPEG-/TIFF-Kante, 4 GiB, Speicher), `MergeDngServiceTests` (DNG-Auswahl → Vorschau 16 bit → TIFF mit
+    Zeit, ganzem GPS aus der DNG-Ortsquelle, XMP, Profil, Rezept mit Entwicklung, Rückgängig; Quelle Automatisch/JPEG/RAW samt Wechsel in
+    der Sitzung; Ein-Klick und Stapel mit DNG-Serien; „Lücken füllen“ mit LaMa-Ersatz und abgewählt; `EnhanceMergeInpainter` über den
+    Fake-Motor von „Foto verbessern“), `SeriesProbePreviewTests` (aus Vorschaubildern bei gelöschten Quelldateien, Zwischenspeicher,
+    ungültig bei geänderter Serie, Aufräumen, zu wenige Vorschaubilder, wartet ohne Vorrang, Zwischendatei nur im Temp-Ordner), `MergeSettingsStoreTests` (Quelle/Format/
+    Größe), in `Lumora.Tests` `MergeExifWriterTiffTests` (angehängte Metadaten, Bilddaten Byte für Byte, Katalog-Ort ohne GPS, kein TIFF).
+18. **Offen:** Oberfläche (Teil B: Quelle, Format, Größe im Fenster, Einstellungs-Seite, Probe-Vorschau in der Serien-Leiste,
+    Rauchtest-Schritt), Hugin (Teil C); verlustfrei JPEG-komprimierte DNG (Handys, Adobe-Konverter) entwickelt Lumora nicht selbst
+    (Rückfall Raw-Bilderweiterung); WarpRectilinear nutzt die Grün-Ebene für alle Kanäle (Farbsaum der Drohne < 1 px); weiche
+    Farbraum-Kompression statt Entsättigen bis zum Rand; Farbe der eigenen Entwicklung gegen Photoshop (Nr. 16: Kugel-14 grüner,
+    Kugel-15 im Gegenlicht deutlich dunkler; leichte lila Säume am Horizont neben der Sonne) urteilt Herbert an den verkleinerten
+    Bildern; LaMa nur mit Ersatz-Motor geprüft (das echte Modell an einem echten Panorama mit Lücken noch nicht); Vorschaubild eines
+    TIFF über 2 GB nicht gemessen; bekannter Wettlauf im Rauchtest „Ordner in den Papierkorb → Rückgängig“ (`UNIQUE constraint
+    failed: Thumbnails`) unverändert.

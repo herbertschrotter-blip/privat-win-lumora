@@ -531,8 +531,14 @@ kommt in den Papierkorb).
   LaMa (Apache-2.0, ≈ 210 MB). In einer versteckten Bibliothek bleiben Zwischenstände und Ergebnisse im Container.
 
 ### Zusammenfügen — Panorama aus mehreren Fotos (seit 0.5.47, ADR-0078 Stufe 1)
+
 Aus überlappenden Fotos wird ein Panorama; die Einzelbilder bleiben Byte für Byte unverändert, das Ergebnis ist eine neue Datei
 neben dem ersten Einzelbild (`<erstes Bild>_panorama.jpg`) mit Rückgängig.
+- **RAW/DNG (seit 0.5.56):** DNG (z. B. Drohnen-Panorama-Ordner ohne JPEG) entwickelt Lumora selbst in 16 bit — gemeinsamer
+  Weißabgleich und gemeinsame Belichtung der Serie, Kameraprofil, Objektivkorrektur; andere Rohformate liest die optionale
+  Raw-Bilderweiterung (8 bit). Liegen JPEG und RAW eines Fotos vor, nimmt „Automatisch“ RAW nur, wenn alle Fotos ein unterstütztes DNG
+  haben. Lücken (2 : 1-Kugel, „Lücken füllen“) füllt bei geladenem Modell „Entfernen“ (LaMa) aus „Foto verbessern“ mit. Speichern als
+  TIFF 16 bit und die Größenwahl (voll, 16K, 8K) kommen mit Stufe 3 Teil B ins Fenster.
 - **Starten:** Fotos wählen, Rechtsklick „Bearbeiten ▸ n Fotos zusammenfügen…“ (Galerie, Listenansicht) oder
   **Zusammenfügen…** in der Aktionsleiste (ab 2 gewählten). Bei **einem** Foto (auch in der Lightbox, damit auch aus Alben und
   Storys) zeigt das Fenster die Zeit-Nachbarn (gleicher Ordner, gleiche Kamera, ± 2 min) — noch nicht angehakt. Fotos aus

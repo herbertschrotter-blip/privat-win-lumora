@@ -10,6 +10,7 @@ using Lumora.Services.Activity;
 using Lumora.Services.Albums;
 using Lumora.Services.Background;
 using Lumora.Services.Database;
+using Lumora.Services.Enhance;
 using Lumora.Services.Infrastructure;
 using Lumora.Services.Metadata;
 using Lumora.Services.Operations;
@@ -59,6 +60,15 @@ public static class ImagingServiceCollectionExtensions
             sp.GetRequiredService<ISeriesSettingsStore>(),
             sp.GetRequiredService<ISeriesIndexService>(),
             sp.GetService<IMessenger>()));
+        // Stufe 3: Probe-Vorschau der Serien-Leiste (Mini-Panorama aus den Vorschaubildern, auf Abruf, ohne Vorrang)
+        services.TryAddSingleton<ISeriesProbePreviewService>(sp => new SeriesProbePreviewService(
+            sp.GetRequiredService<ILibraryContextFactory>(),
+            sp.GetRequiredService<ICatalogStoragePaths>(),
+            sp.GetRequiredService<IImagingWorkerHost>(),
+            sp.GetService<IMergeSettingsStore>(),
+            sp.GetService<IForegroundWork>(),
+            sp.GetService<IMessenger>(),
+            sp.GetService<ILogger<SeriesProbePreviewService>>()));
         services.TryAddSingleton<ISeriesBatchMerge>(sp => new SeriesBatchMerge(
             sp.GetRequiredService<ISeriesService>(),
             sp.GetRequiredService<IMergeService>(),
@@ -79,6 +89,10 @@ public static class ImagingServiceCollectionExtensions
             sp.GetService<ILogger<ImagingWorkerHost>>()));
         services.TryAddSingleton<IPanoramaStitcher>(sp => new WorkerPanoramaStitcher(sp.GetRequiredService<IImagingWorkerHost>()));
         services.TryAddSingleton<IMergeSettingsStore>(sp => new MergeSettingsStore(sp.GetRequiredService<ILibraryContextFactory>()));
+        // Stufe 3: Lücken mit LaMa aus „Foto verbessern“ füllen, wenn dessen Bausteine registriert sind (sonst nur OpenCV)
+        services.TryAddSingleton<IMergeInpainter>(sp => sp.GetService<IEnhanceModelAccess>() is { } models && sp.GetService<IEnhanceEngineFactory>() is { } engines && sp.GetService<IEnhanceImageCodec>() is { } codec
+            ? new EnhanceMergeInpainter(models, engines, codec, sp.GetService<ILogger<EnhanceMergeInpainter>>(), sp.GetService<IEnhanceSettingsStore>())
+            : NoMergeInpainter.Instance);
         services.TryAddSingleton<IMergeService>(sp => new MergeService(
             sp.GetRequiredService<ILibraryContextFactory>(),
             sp.GetRequiredService<IImagingWorkerHost>(),
@@ -90,7 +104,8 @@ public static class ImagingServiceCollectionExtensions
             sp.GetService<IActivityCenter>(),
             sp.GetService<IForegroundWork>(),
             sp.GetService<IMessenger>(),
-            sp.GetService<ILogger<MergeService>>()));
+            sp.GetService<ILogger<MergeService>>(),
+            sp.GetService<IMergeInpainter>()));
         return services;
     }
 }

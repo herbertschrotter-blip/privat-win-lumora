@@ -21,7 +21,7 @@ internal sealed record SourceMeta
 }
 
 /// <summary>
-/// Eine gelesene Quelle: Bild (BGR 8 Bit, EXIF-Ausrichtung angewandt), Maße bei voller Auflösung und Maßstab der gelesenen
+/// Eine gelesene Quelle: Bild (BGR 8 bit, bei DNG zum Rendern 16 bit; EXIF-Ausrichtung angewandt), Maße bei voller Auflösung und Maßstab der gelesenen
 /// Fassung (gelesen / voll). Der Besitzer gibt <see cref="Image"/> frei.
 /// </summary>
 internal sealed class SourceImage : IDisposable
@@ -38,6 +38,15 @@ internal sealed class SourceImage : IDisposable
 
     /// <summary>Breite der gelesenen Fassung / volle Breite (≤ 1).</summary>
     public double Scale => Image.Empty() ? 0 : Image.Width / (double)FullSize.Width;
+
+    /// <summary>Leseweg (WIC, eigene DNG-Entwicklung, Raw-Bilderweiterung; Stufe 3).</summary>
+    public Lumora.Imaging.Protocol.WireDecoder Decoder { get; init; }
+
+    /// <summary>Genauigkeit beim Rendern in voller Qualität: 16 bei eigener DNG-Entwicklung, sonst 8 (die Vorschau liest immer 8 bit).</summary>
+    public int RenderBits { get; init; } = 8;
+
+    /// <summary>Grund, aus dem ein DNG über die Raw-Bilderweiterung gelesen wurde (DngHeader.Unsupported), sonst null.</summary>
+    public string? Fallback { get; init; }
 
     public void Dispose() => Image.Dispose();
 }

@@ -152,6 +152,12 @@ internal static class ToneMatcher
             chromaFactor[v] = (float)(gain * (1 + strength * (keepSaturation - 1)));
         }
 
+        if (Depth.Is16(pano))
+        {
+            Apply16(pano, curve, chromaFactor);
+            return string.Create(CultureInfo.InvariantCulture, $"tone:L{maxDelta:0},C{gain:0.00}");
+        }
+
         const int strip = 1024;
         int panoRows = pano.Rows, panoCols = pano.Cols;
         for (var y0 = 0; y0 < panoRows; y0 += strip)
@@ -188,6 +194,55 @@ internal static class ToneMatcher
         return string.Create(CultureInfo.InvariantCulture, $"tone:L{maxDelta:0},C{gain:0.00}");
     }
 
+    /// <summary>
+    /// 16 bit (DNG, Stufe 3): dieselbe Kurve und Buntheit im Lab mit Gleitkomma — L* zwischen den 256 Stützstellen linear, a*/b* mit
+    /// dem Faktor der Stufe; reine Schwarz-Lücken bleiben schwarz.
+    /// </summary>
+    private static unsafe void Apply16(Mat pano, double[] curve, float[] chromaFactor)
+    {
+        const int strip = 256;
+        int rows = pano.Rows, cols = pano.Cols;
+        for (var y0 = 0; y0 < rows; y0 += strip)
+        {
+            var n = Math.Min(strip, rows - y0);
+            using var view = new Mat(pano, new Rect(0, y0, cols, n));
+            using var f = new Mat();
+            view.ConvertTo(f, MatType.CV_32FC3, 1 / 65535.0);
+            using var lab = new Mat();
+            Cv2.CvtColor(f, lab, ColorConversionCodes.BGR2Lab);
+            var lp = (float*)lab.Data;
+            var ls = lab.Step() / 4;
+            Parallel.For(0, n, new ParallelOptions { MaxDegreeOfParallelism = WorkerThreads.Count }, y =>
+            {
+                var row = lp + y * ls;
+                for (var x = 0; x < cols; x++)
+                {
+                    var p = row + x * 3;
+                    var l8 = Math.Clamp(p[0] * 2.55f, 0f, 255f);
+                    var i0 = (int)l8;
+                    var i1 = Math.Min(255, i0 + 1);
+                    var t = l8 - i0;
+                    var k = chromaFactor[i0] * (1 - t) + chromaFactor[i1] * t;
+                    p[0] = (float)((curve[i0] * (1 - t) + curve[i1] * t) / 2.55);
+                    p[1] *= k;
+                    p[2] *= k;
+                }
+            });
+            using var back = new Mat();
+            Cv2.CvtColor(lab, back, ColorConversionCodes.Lab2BGR);
+            using var back16 = new Mat();
+            back.ConvertTo(back16, MatType.CV_16UC3, 65535);
+            using var gray = new Mat();
+            Cv2.CvtColor(view, gray, ColorConversionCodes.BGR2GRAY);
+            using var keep = new Mat();
+            Cv2.Threshold(gray, keep, 0, 255, ThresholdTypes.Binary);
+            using var keep8 = new Mat();
+            keep.ConvertTo(keep8, MatType.CV_8U);
+            back16.CopyTo(view, keep8);
+        }
+    }
+
+    /// <summary>Verkleinerte 8-bit-Fassung für die Statistik (16-bit-Bilder werden auf 8 bit gebracht).</summary>
     private static Mat Downscale(Mat img, double maxPixels)
     {
         var area = (double)img.Width * img.Height;
@@ -195,12 +250,21 @@ internal static class ToneMatcher
         if (area <= maxPixels)
         {
             img.CopyTo(small);
+        }
+        else
+        {
+            var f = Math.Sqrt(maxPixels / area);
+            Cv2.Resize(img, small, new Size(Math.Max(1, (int)(img.Width * f)), Math.Max(1, (int)(img.Height * f))), 0, 0, InterpolationFlags.Area);
+        }
+
+        if (!Depth.Is16(small))
+        {
             return small;
         }
 
-        var f = Math.Sqrt(maxPixels / area);
-        Cv2.Resize(img, small, new Size(Math.Max(1, (int)(img.Width * f)), Math.Max(1, (int)(img.Height * f))), 0, 0, InterpolationFlags.Area);
-        return small;
+        var eight = Depth.To8(small);
+        small.Dispose();
+        return eight;
     }
 
     /// <summary>L-Histogramm (8-bit-Lab) und mittlere Buntheit; <paramref name="excludeBlack"/>: Lücken (0,0,0) auslassen.</summary>

@@ -8,17 +8,22 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <RootNamespace>Lumora.PerfTests</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="System.Management" />
+    <!-- Stufe 3 (ADR-0078): Farbkennzahlen der Panorama-Messung; der Messweg selbst ist der Hilfsprozess -->
+    <PackageReference Include="OpenCvSharp4" />
+    <PackageReference Include="OpenCvSharp4.runtime.win" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Lumora.Domain\Lumora.Domain.csproj" />
     <ProjectReference Include="..\..\src\Lumora.Data\Lumora.Data.csproj" />
     <ProjectReference Include="..\..\src\Lumora.Services\Lumora.Services.csproj" />
+    <ProjectReference Include="..\..\src\Lumora.Imaging\Lumora.Imaging.csproj" />
   </ItemGroup>
 
 </Project>

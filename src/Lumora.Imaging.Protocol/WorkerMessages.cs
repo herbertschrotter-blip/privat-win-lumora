@@ -16,6 +16,9 @@ namespace Lumora.Imaging.Protocol;
 [JsonDerivedType(typeof(QuitRequest), "quit")]
 [JsonDerivedType(typeof(DebugRequest), "debug")]
 [JsonDerivedType(typeof(OverlapRequest), "overlap")]
+[JsonDerivedType(typeof(FillRequest), "fill")]
+[JsonDerivedType(typeof(CapabilitiesRequest), "capabilities")]
+[JsonDerivedType(typeof(CapabilitiesResult), "capable")]
 [JsonDerivedType(typeof(ReadyMessage), "ready")]
 [JsonDerivedType(typeof(OverlapResult), "overlapped")]
 [JsonDerivedType(typeof(ProgressMessage), "progress")]
@@ -46,6 +49,12 @@ public sealed record EstimateRequest : WorkerMessage
 
     /// <summary>Fester Startwert für RANSAC (je Paar abgeleitet) — gleiche Eingabe, gleiches Ergebnis.</summary>
     public int Seed { get; init; } = 20_781;
+
+    /// <summary>
+    /// Entwicklung der DNG-Quellen (Stufe 3): null = der Hilfsprozess bestimmt sie aus den Quellen (gemeinsamer Weißabgleich und
+    /// gemeinsame Belichtung der Serie) und meldet sie in <see cref="EstimateResult.Development"/>.
+    /// </summary>
+    public RawDevelopSpec? Development { get; init; }
 }
 
 /// <summary>
@@ -105,8 +114,43 @@ public sealed record RenderRequest : WorkerMessage
     /// <summary>Arbeitsspeicher, der für den Lauf frei ist (Bytes, 0 = unbegrenzt).</summary>
     public long MaxBytes { get; init; }
 
-    /// <summary>Längste erlaubte Kante (JPEG-Grenze).</summary>
+    /// <summary>Längste erlaubte Kante (JPEG-Grenze; TIFF: <see cref="WorkerLimits.MaxTiffEdge"/>).</summary>
     public int MaxEdge { get; init; } = WorkerLimits.MaxJpegEdge;
+
+    /// <summary>Ausgabe: JPEG (8 bit) oder TIFF 16 bit (Stufe 3).</summary>
+    public WireOutputFormat Format { get; init; } = WireOutputFormat.Jpeg;
+
+    /// <summary>Entwicklung der DNG-Quellen aus der Vorschau (Rezept) — gleiche Farbe wie die Vorschau; null = selbst bestimmen.</summary>
+    public RawDevelopSpec? Development { get; init; }
+
+    /// <summary>
+    /// Lücken zusätzlich außerhalb füllen lassen (LaMa in Lumora, Stufe 3): der Hilfsprozess füllt selbst (OpenCV), legt verkleinerte
+    /// Ausschnitte der Lücken in den Temp-Ordner, antwortet mit <see cref="ComposeResult.AwaitingFill"/> und wartet auf
+    /// <see cref="FillRequest"/>; erst dann schreibt er das Ergebnis. Ohne Lücken antwortet er gleich mit dem fertigen Ergebnis.
+    /// </summary>
+    public bool ExternalFill { get; init; }
+}
+
+/// <summary>
+/// Zweiter Schritt eines Renderns mit <see cref="RenderRequest.ExternalFill"/>: die Ausschnitte <see cref="Done"/> liegen gefüllt unter
+/// ihrem <see cref="FillPatch.OutputPath"/> (leer = beim eigenen Füllen bleiben). Der Hilfsprozess setzt sie weich ein und schreibt
+/// das Ergebnis; Antwort ist das endgültige <see cref="ComposeResult"/>.
+/// </summary>
+public sealed record FillRequest : WorkerMessage
+{
+    public IReadOnlyList<int> Done { get; init; } = [];
+}
+
+/// <summary>Fähigkeiten des Hilfsprozesses (Raw-Bilderweiterung für andere Rohformate, Stufe 3).</summary>
+public sealed record CapabilitiesRequest : WorkerMessage;
+
+/// <summary>Antwort auf <see cref="CapabilitiesRequest"/>.</summary>
+public sealed record CapabilitiesResult : WorkerMessage
+{
+    /// <summary>„Microsoft Raw Image Decoder“ (Raw-Bilderweiterung aus dem Microsoft Store) ist vorhanden.</summary>
+    public bool RawCodec { get; init; }
+
+    public string RawCodecVersion { get; init; } = string.Empty;
 }
 
 /// <summary>Bricht die laufende Arbeit <see cref="TargetId"/> zwischen Stufen, Bildern und Bändern ab.</summary>
@@ -233,6 +277,12 @@ public sealed record EstimateResult : WorkerMessage
     public double Seconds { get; init; }
 
     public long PeakBytes { get; init; }
+
+    /// <summary>Entwicklung der DNG-Quellen (nur mit DNG; gehört ins Rezept und ins Rendern).</summary>
+    public RawDevelopSpec? Development { get; init; }
+
+    /// <summary>Wie jede Quelle gelesen wurde (gleiche Reihenfolge wie die Quellen).</summary>
+    public IReadOnlyList<SourceReport> Sources { get; init; } = [];
 }
 
 /// <summary>Ergebnis von <see cref="ComposeRequest"/> bzw. <see cref="RenderRequest"/>.</summary>
@@ -269,6 +319,121 @@ public sealed record ComposeResult : WorkerMessage
 
     /// <summary>Ungeschnittenes Panorama mit Zuschnitt-Rahmen (nur Vorschau mit <see cref="ComposeRequest.FramePath"/>).</summary>
     public PreviewFrame? Frame { get; init; }
+
+    /// <summary>Geschriebenes Format (Rendern; Vorschau immer JPEG).</summary>
+    public WireOutputFormat Format { get; init; }
+
+    /// <summary>Genauigkeit der Kette: 16 bei DNG-Quellen (eigene Entwicklung), sonst 8.</summary>
+    public int Bits { get; init; } = 8;
+
+    /// <summary>
+    /// Rendern mit <see cref="RenderRequest.ExternalFill"/>: Ausschnitte der Lücken, die Lumora füllen darf; das Ergebnis ist noch
+    /// nicht geschrieben, bis <see cref="FillRequest"/> kommt.
+    /// </summary>
+    public bool AwaitingFill { get; init; }
+
+    public IReadOnlyList<FillPatch> FillPatches { get; init; } = [];
+}
+
+/// <summary>
+/// Ein verkleinerter Ausschnitt einer Lücke (Stufe 3): Bild und Maske (PNG, 8 bit, Maske 255 = füllen) im Temp-Ordner des Katalogs,
+/// gefüllt zurück nach <see cref="OutputPath"/> (gleiche Maße). <see cref="Kind"/>: „pole-top“/„pole-bottom“ (Zenit/Nadir des
+/// 2 : 1-Bilds, als Blick senkrecht nach oben bzw. unten), „edge“ (Rand bei „Lücken füllen“).
+/// </summary>
+public sealed record FillPatch
+{
+    public int Id { get; init; }
+
+    public required string ImagePath { get; init; }
+
+    public required string MaskPath { get; init; }
+
+    public required string OutputPath { get; init; }
+
+    public int Width { get; init; }
+
+    public int Height { get; init; }
+
+    public string Kind { get; init; } = "edge";
+}
+
+/// <summary>
+/// Entwicklung der DNG-Quellen einer Serie (ADR-0078 Stufe 3, Abnahme Nr. 3): ein gemeinsamer Weißabgleich (Kamera-Neutral, Median der
+/// Aufnahmewerte) und eine gemeinsame Belichtung — sonst bekäme jedes Bild eine eigene Farbe und Helligkeit, und die Nähte fielen auf.
+/// Steht im Rezept, damit volle Auflösung und „Neu berechnen…“ dieselben Farben liefern wie die Vorschau.
+/// </summary>
+public sealed record RawDevelopSpec
+{
+    public int Version { get; init; } = 1;
+
+    /// <summary>Gemeinsames Kamera-Neutral (R, G, B; Grün = 1).</summary>
+    public required double[] Neutral { get; init; }
+
+    /// <summary>Gemeinsame Belichtung der Serie (linearer Faktor auf die Entwicklung).</summary>
+    public double Exposure { get; init; } = 1;
+
+    /// <summary>Ausgleich je Quelle nach EXIF (Belichtungszeit, Blende, ISO) gegenüber dem Median, je SourceSpec.Index.</summary>
+    public IReadOnlyList<RawSourceExposure> PerSource { get; init; } = [];
+
+    /// <summary>Grundkurve (Schulter für die Lichter, sRGB-Gamma, sanftes S); aus nur für Tests (lineare Wiedergabe mit sRGB-Gamma).</summary>
+    public bool Tone { get; init; } = true;
+
+    /// <summary>DNG-Kameraprofil anwenden (HueSatMap, LookTable).</summary>
+    public bool Profile { get; init; } = true;
+
+    /// <summary>Objektiv-Korrektur aus den Opcodes (GainMap, WarpRectilinear).</summary>
+    public bool Lens { get; init; } = true;
+
+    /// <summary>Schärfung in voller Auflösung (Unschärfemaske, Anteil 0…1; 0 = aus).</summary>
+    public double Sharpen { get; init; } = 0.7;
+
+    /// <summary>Farbrauschen mindern (Cr/Cb leicht weichzeichnen, wie Rohkonverter).</summary>
+    public bool NoiseReduction { get; init; } = true;
+}
+
+/// <summary>Belichtungsausgleich einer Quelle (linearer Faktor).</summary>
+public sealed record RawSourceExposure(int Index, double Factor);
+
+/// <summary>Wie eine Quelle gelesen wurde (Stufe 3).</summary>
+public sealed record SourceReport
+{
+    public int Index { get; init; }
+
+    public WireDecoder Decoder { get; init; }
+
+    /// <summary>8 oder 16 (Genauigkeit beim Rendern).</summary>
+    public int Bits { get; init; } = 8;
+
+    /// <summary>Volle Maße nach Ausrichtung (und DNG-Zuschnitt).</summary>
+    public int Width { get; init; }
+
+    public int Height { get; init; }
+
+    /// <summary>Grund des Rückfalls auf die Raw-Bilderweiterung (DngHeader.Unsupported), sonst null.</summary>
+    public string? Fallback { get; init; }
+}
+
+/// <summary>Leseweg einer Quelle.</summary>
+public enum WireDecoder
+{
+    /// <summary>WIC (JPEG, HEIC, PNG, TIFF).</summary>
+    Standard = 0,
+
+    /// <summary>Eigene 16-bit-Entwicklung (DNG).</summary>
+    Dng = 1,
+
+    /// <summary>Raw-Bilderweiterung über WIC (8 bit; andere Rohformate und nicht unterstützte DNG).</summary>
+    RawCodec = 2,
+}
+
+/// <summary>Format des gespeicherten Ergebnisses.</summary>
+public enum WireOutputFormat
+{
+    /// <summary>JPEG (8 bit).</summary>
+    Jpeg = 0,
+
+    /// <summary>TIFF 16 bit RGB, unkomprimiert, mit sRGB-Profil (Stufe 3).</summary>
+    Tiff16 = 1,
 }
 
 /// <summary>Fehler einer Arbeit (der Hilfsprozess läuft weiter).</summary>
@@ -565,6 +730,15 @@ public static class WorkerLimits
     /// (<c>JPEG_MAX_DIMENSION</c>) — deshalb diese Grenze.
     /// </summary>
     public const int MaxJpegEdge = 65_500;
+
+    /// <summary>Längste Kante eines TIFF-Ergebnisses (klassisches TIFF mit 16-bit-Maßen in vielen Lesern).</summary>
+    public const int MaxTiffEdge = 65_535;
+
+    /// <summary>
+    /// Größte TIFF-Datei: klassisches TIFF adressiert mit 32 bit (4 GiB); abzüglich Platz für Kopf, Profil und Metadaten. Darüber
+    /// wählt der Hilfsprozess die größte passende Stufe (BigTIFF liest Windows nicht).
+    /// </summary>
+    public const long MaxTiffBytes = 4_294_967_295L - 64L * 1024 * 1024;
 
     /// <summary>Umgebungsvariable, die <see cref="DebugRequest"/> im Hilfsprozess zulässt (nur Tests).</summary>
     public const string TestHooksVariable = "LUMORA_IMAGING_WORKER_TEST";

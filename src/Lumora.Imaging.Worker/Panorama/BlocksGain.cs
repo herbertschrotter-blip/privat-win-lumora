@@ -327,30 +327,88 @@ internal static class BlocksGain
         return s;
     }
 
-    /// <summary>Verstärkungskarte auf Bildgröße (bilinear) und anwenden (wie BlocksCompensator::apply), 1 oder 3 Kanäle.</summary>
+    /// <summary>
+    /// Verstärkungskarte bilinear auf Bildgröße (wie <c>resize</c> mit INTER_LINEAR) und anwenden (wie BlocksCompensator::apply), 1 oder 3
+    /// Kanäle, 8 oder 16 bit. Zeilenweise gerechnet (Stufe 3): bis 0.5.55 entstand die Karte erst in voller Teilgröße als Gleitkomma-Bild
+    /// (12 Byte je Pixel, mehr als das Bild selbst) — bei drei Teilen gleichzeitig bis ≈ 0,7 GB nur dafür.
+    /// </summary>
     public static unsafe void Apply(Mat img, Mat gainMap)
     {
-        using var g = new Mat();
-        Cv2.Resize(gainMap, g, img.Size(), 0, 0, InterpolationFlags.Linear);
-        var gc = g.Channels();
+        int w = img.Cols, h = img.Rows, gw = gainMap.Cols, gh = gainMap.Rows, gc = gainMap.Channels();
+        using var map = gainMap.IsContinuous() ? null : gainMap.Clone();
+        var source = map ?? gainMap;
+        var gp = (float*)source.Data;
+        var gst = source.Step() / 4;
+        var x0 = new int[w];
+        var x1 = new int[w];
+        var ax = new float[w];
+        for (var x = 0; x < w; x++)
+        {
+            (x0[x], x1[x], ax[x]) = Axis(x, w, gw);
+        }
+
         var d = (byte*)img.Data;
         var st = img.Step();
-        var gp = (float*)g.Data;
-        var gst = g.Step() / 4;
-        var w = img.Cols;
-        Parallel.For(0, img.Rows, new ParallelOptions { MaxDegreeOfParallelism = WorkerThreads.Count }, y =>
+        var sixteen = Depth.Is16(img);
+        Parallel.For(0, h, new ParallelOptions { MaxDegreeOfParallelism = WorkerThreads.Count }, () => new float[w * gc], (y, _, gains) =>
         {
-            var row = d + y * st;
-            var gr = gp + y * gst;
+            var (y0, y1, ay) = Axis(y, h, gh);
+            var r0 = gp + y0 * gst;
+            var r1 = gp + y1 * gst;
             for (var x = 0; x < w; x++)
             {
-                for (var c = 0; c < 3; c++)
+                for (var c = 0; c < gc; c++)
                 {
-                    var k = gr[x * gc + (gc == 3 ? c : 0)];
-                    var v = (int)(row[x * 3 + c] * k + 0.5f);
-                    row[x * 3 + c] = (byte)(v > 255 ? 255 : v);
+                    float a = r0[x0[x] * gc + c] * (1 - ax[x]) + r0[x1[x] * gc + c] * ax[x];
+                    float b = r1[x0[x] * gc + c] * (1 - ax[x]) + r1[x1[x] * gc + c] * ax[x];
+                    gains[x * gc + c] = a * (1 - ay) + b * ay;
                 }
             }
-        });
+
+            if (sixteen)
+            {
+                var row = (ushort*)(d + y * st);
+                for (var x = 0; x < w; x++)
+                {
+                    for (var c = 0; c < 3; c++)
+                    {
+                        var v = (int)(row[x * 3 + c] * gains[x * gc + (gc == 3 ? c : 0)] + 0.5f);
+                        row[x * 3 + c] = (ushort)(v > 65535 ? 65535 : v);
+                    }
+                }
+            }
+            else
+            {
+                var row = d + y * st;
+                for (var x = 0; x < w; x++)
+                {
+                    for (var c = 0; c < 3; c++)
+                    {
+                        var v = (int)(row[x * 3 + c] * gains[x * gc + (gc == 3 ? c : 0)] + 0.5f);
+                        row[x * 3 + c] = (byte)(v > 255 ? 255 : v);
+                    }
+                }
+            }
+
+            return gains;
+        }, _ => { });
+    }
+
+    /// <summary>Stützstellen einer Achse wie <c>resize</c> (INTER_LINEAR): Pixelmitten, am Rand geklemmt.</summary>
+    private static (int I0, int I1, float A) Axis(int i, int size, int mapSize)
+    {
+        var f = (i + 0.5) * mapSize / size - 0.5;
+        if (f <= 0)
+        {
+            return (0, 0, 0f);
+        }
+
+        var i0 = (int)f;
+        if (i0 >= mapSize - 1)
+        {
+            return (mapSize - 1, mapSize - 1, 0f);
+        }
+
+        return (i0, i0 + 1, (float)(f - i0));
     }
 }

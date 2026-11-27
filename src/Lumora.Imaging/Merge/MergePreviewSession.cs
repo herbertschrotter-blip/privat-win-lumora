@@ -42,6 +42,8 @@ internal sealed class MergePreviewSession : IMergePreviewSession
     private EstimateResult? _estimate;
     private List<MergeSourceInfo> _sources = [];
     private List<SourceSpec> _specs = [];
+    private MergeSourceChoice? _preparedSource;
+    private MergeSettings _settings = MergeSettings.Default;
     private int _seed = BaseSeed;
     private int _previewCounter;
     private IDisposable? _saveClaim;
@@ -90,33 +92,57 @@ internal sealed class MergePreviewSession : IMergePreviewSession
         {
             using var linked = Begin(ct); // „Abbrechen“ und Schließen wirken schon während der Prüfung der Quellen
             ct = linked.Token;
-            var analysis = await _owner.AnalyzeAsync(Request.FileIds, ct).ConfigureAwait(false);
-            Analysis = analysis;
-            if (analysis.MixedLibraries)
-            {
-                throw new MergeException("Die Fotos stammen aus verschiedenen Bibliotheken — Zusammenfügen geht nur innerhalb einer Bibliothek.");
-            }
-
-            _sources = analysis.Sources.Where(s => s.IsUsable || (Request.AllowOnlineOnlyDownload && s.State == MergeSourceState.OnlineOnly)).ToList();
-            if (_sources.Count < MergeLimits.MinSources)
-            {
-                throw new MergeException("Mindestens zwei lesbare Fotos anhaken.");
-            }
-
-            if (_sources.Count > MergeLimits.MaxPanoramaSources)
-            {
-                throw new MergeException($"Panorama: höchstens {MergeLimits.MaxPanoramaSources} Fotos.");
-            }
-
-            var paths = await PathsAsync(_sources.Select(s => s.FileId).ToList(), ct).ConfigureAwait(false);
-            _specs = _sources.Select((s, i) => new SourceSpec { Path = paths[s.FileId], Index = i }).ToList();
             var options = await ResolveAsync(Options, ct).ConfigureAwait(false);
+            await PrepareSourcesAsync(options.Source ?? MergeSourceChoice.Auto, ct).ConfigureAwait(false);
             return await RunPreviewAsync(options, estimate: true, ct).ConfigureAwait(false);
         }
         finally
         {
             _lock.Release();
         }
+    }
+
+    /// <summary>
+    /// Analyse mit der Quelle (Stufe 3) und die Quellen der Sitzung: lesbare (bzw. nach Zustimmung nur online liegende) Fotos, als RAW
+    /// oder JPEG nach der Wahl. Eine andere Quelle liest andere Dateien — die Ausrichtung gilt dann nicht mehr.
+    /// </summary>
+    private async Task PrepareSourcesAsync(MergeSourceChoice source, CancellationToken ct)
+    {
+        var analysis = await _owner.AnalyzeAsync(Request.FileIds, source, ct).ConfigureAwait(false);
+        if (_preparedSource is null)
+        {
+            Analysis = analysis; // beim Start zeigt das Fenster auch eine Analyse, die nicht reicht
+        }
+
+        if (analysis.MixedLibraries)
+        {
+            throw new MergeException("Die Fotos stammen aus verschiedenen Bibliotheken — Zusammenfügen geht nur innerhalb einer Bibliothek.");
+        }
+
+        var sources = analysis.Sources.Where(s => s.IsUsable || (Request.AllowOnlineOnlyDownload && s.State == MergeSourceState.OnlineOnly)).ToList();
+        if (sources.Count < MergeLimits.MinSources)
+        {
+            throw new MergeException("Mindestens zwei lesbare Fotos anhaken.");
+        }
+
+        if (sources.Count > MergeLimits.MaxPanoramaSources)
+        {
+            throw new MergeException($"Panorama: höchstens {MergeLimits.MaxPanoramaSources} Fotos.");
+        }
+
+        var paths = await PathsAsync(sources.Select(s => s.FileId).ToList(), ct).ConfigureAwait(false);
+        if (_preparedSource is not null)
+        {
+            // andere Dateien: alte Ausrichtung und Vorschau gelten nicht mehr
+            _estimate = null;
+            Current = null;
+        }
+
+        // erst jetzt: scheitert ein Wechsel der Quelle, bleiben Analyse, Quellen und Vorschau beim alten Stand
+        Analysis = analysis;
+        _sources = sources;
+        _specs = sources.Select((s, i) => new SourceSpec { Path = paths[s.FileId], Index = i }).ToList();
+        _preparedSource = source;
     }
 
     public async Task<MergePreview> UpdateAsync(MergeOptions options, CancellationToken ct = default)
@@ -133,12 +159,18 @@ internal sealed class MergePreviewSession : IMergePreviewSession
             }
 
             var resolved = await ResolveAsync(options, ct).ConfigureAwait(false);
+            var sourceChanged = resolved.Source is { } wanted && wanted != _preparedSource;
+            if (sourceChanged)
+            {
+                await PrepareSourcesAsync(resolved.Source!.Value, ct).ConfigureAwait(false); // Stufe 3: JPEG ↔ RAW liest andere Dateien
+            }
+
             // nur Tonwert-Angleich bzw. Farbverstärkung geändert: der Hilfsprozess tont nur neu — nie neu ausrichten, auch nicht
             // als Wiederholung nach einer nicht bestandenen Prüfung (die hängt nicht am Look). Options bleibt die der gezeigten
             // Vorschau, bis die neue fertig ist (0.5.48: ein abgebrochenes Umstellen speichert nie eine nie gezeigte Mischung).
-            var lookOnly = Current is not null && resolved.SameGeometry(Options);
+            var lookOnly = !sourceChanged && Current is not null && resolved.SameGeometry(Options);
             // abgestürzter Hilfsprozess bzw. abgebrochene oder gescheiterte Neu-Ausrichtung: neu öffnen und ausrichten
-            var estimate = _stitch is null || !_stitch.IsAlive || _estimate is null;
+            var estimate = sourceChanged || _stitch is null || !_stitch.IsAlive || _estimate is null;
             return await RunPreviewAsync(resolved, estimate, ct, allowRetry: !lookOnly).ConfigureAwait(false);
         }
         finally
@@ -149,16 +181,14 @@ internal sealed class MergePreviewSession : IMergePreviewSession
 
     private async Task<MergeOptions> ResolveAsync(MergeOptions options, CancellationToken ct)
     {
-        if (options.SphereForm is not null && options.ColorBoost is not null)
-        {
-            return options with { ColorBoost = Math.Clamp(options.ColorBoost.Value, MergeLimits.ColorBoostOff, MergeLimits.ColorBoostMax) };
-        }
-
+        // Einstellungen auch für die Schätzung (Format, Größe) merken
         var settings = await _owner.SettingsStore.LoadAsync(ct).ConfigureAwait(false);
+        _settings = settings;
         return options with
         {
             SphereForm = options.SphereForm ?? settings.SphereForm,
             ColorBoost = Math.Clamp(options.ColorBoost ?? settings.ColorBoost, MergeLimits.ColorBoostOff, MergeLimits.ColorBoostMax),
+            Source = options.Source ?? settings.Source,
         };
     }
 
@@ -275,8 +305,17 @@ internal sealed class MergePreviewSession : IMergePreviewSession
             notes,
             dropped,
             elapsed,
-            r.Frame is { } f ? new MergePreviewFrame(f.Path, f.Width, f.Height, f.CropX, f.CropY, f.CropWidth, f.CropHeight) : null);
+            r.Frame is { } f ? new MergePreviewFrame(f.Path, f.Width, f.Height, f.CropX, f.CropY, f.CropWidth, f.CropHeight) : null,
+            RenderBits);
     }
+
+    /// <summary>Genauigkeit beim Speichern: 16 bit, sobald eine Quelle selbst entwickelt wird (DNG).</summary>
+    private int RenderBits => _estimate?.Sources.Any(s => s.Bits == 16) == true ? 16 : 8;
+
+    public IReadOnlyList<MergeSourceReport> SourceReports
+        => _estimate?.Sources.Where(s => s.Index >= 0 && s.Index < _sources.Count)
+               .Select(s => new MergeSourceReport(_sources[s.Index].FileId, (MergeSourceDecode)(int)s.Decoder, s.Bits, s.Width, s.Height, s.Fallback)).ToList()
+           ?? [];
 
     /// <summary>„Lumora 0.5.47“: Version der App (Lumora.exe trägt die CHANGELOG-Version), sonst die dieser Bibliothek.</summary>
     internal static string AppName()
@@ -304,46 +343,102 @@ internal sealed class MergePreviewSession : IMergePreviewSession
         SeamMegapixels = preview ? 0.12 : 0.5,
     };
 
-    public MergeEstimate Estimate()
+    public MergeEstimate Estimate() => Estimate(null, null);
+
+    /// <summary>
+    /// Schätzung je Größe (Stufe 3): voll, 16K und 8K lange Kante, jeweils machbar ja/nein — wie der Hilfsprozess (Speicher-Budget,
+    /// JPEG-Kante 65 500 px bzw. TIFF 65 535 px und 4 GiB) — mit Grund und größter passender Stufe; Speicher bei DNG-Quellen in 16 bit.
+    /// </summary>
+    public MergeEstimate Estimate(MergeOutputFormat? format, MergeSize? size)
     {
         var current = Current;
         var (_, available) = MergeMemoryBudget.Query();
         var budget = MergeMemoryBudget.Budget();
+        var fmt = format ?? _settings.Format;
+        var chosen = size ?? _settings.Size;
+        var bits = RenderBits;
         if (current is null)
         {
-            return new MergeEstimate(0, 0, 1, null, 0, available, TimeSpan.Zero, 0);
+            return new MergeEstimate(0, 0, 1, null, 0, available, TimeSpan.Zero, 0, [], fmt, chosen, bits);
         }
 
-        // Größte passende Stufe wie der Hilfsprozess (Speicher, JPEG-Kante)
-        long peakFull = Math.Max(1, PeakFromPreview(current));
-        var scale = 1.0;
-        MergeNote? reduction = null;
-        if (Math.Max(current.FullWidth, current.FullHeight) > WorkerLimits.MaxJpegEdge)
+        long peakFull = Math.Max(1, PeakFromPreview(current, bits));
+        var sizes = Enum.GetValues<MergeSize>().Select(s => SizeEstimate(current, s, fmt, peakFull, budget)).ToList();
+        var pick = sizes.First(s => s.Size == chosen);
+        var sourceMp = SourcePixels() / 1e6;
+        var outMp = pick.Width * (double)pick.Height / 1e6;
+        var seconds = 8 + 0.15 * sourceMp * pick.Scale * pick.Scale * (bits == 16 ? 1.4 : 1) + 0.2 * outMp;
+        return new MergeEstimate(pick.Width, pick.Height, pick.Scale, pick.Reason, pick.PeakBytes, available, TimeSpan.FromSeconds(seconds), pick.DiskBytes, sizes, fmt, chosen, bits);
+    }
+
+    /// <summary>Maßstab einer Größe gegenüber voller Auflösung (16K/8K: lange Kante; nie größer als voll).</summary>
+    internal static double TargetScale(MergeSize size, int fullWidth, int fullHeight)
+    {
+        var edge = Math.Max(1, Math.Max(fullWidth, fullHeight));
+        return size switch
         {
-            scale = StepBelow(WorkerLimits.MaxJpegEdge / (double)Math.Max(current.FullWidth, current.FullHeight));
-            reduction = MergeTexts.Note("size-reduced:jpeg-edge", current.FullWidth, current.FullHeight, scale);
+            MergeSize.K16 => Math.Min(1.0, MergeLimits.K16Edge / (double)edge),
+            MergeSize.K8 => Math.Min(1.0, MergeLimits.K8Edge / (double)edge),
+            _ => 1.0,
+        };
+    }
+
+    internal static MergeSizeEstimate SizeEstimate(MergePreview current, MergeSize size, MergeOutputFormat format, long peakFull, long budget)
+    {
+        int fw = current.FullWidth, fh = current.FullHeight;
+        var target = TargetScale(size, fw, fh);
+        var scale = target;
+        MergeNote? reason = null;
+        var longEdge = Math.Max(fw, fh);
+        var edgeLimit = format == MergeOutputFormat.Tiff16 ? WorkerLimits.MaxTiffEdge : WorkerLimits.MaxJpegEdge;
+        if (longEdge * scale > edgeLimit)
+        {
+            scale = StepBelow(edgeLimit / (double)longEdge);
+            reason = MergeTexts.Note(format == MergeOutputFormat.Tiff16 ? "size-reduced:tiff-edge" : "size-reduced:jpeg-edge", fw, fh, scale);
+        }
+
+        if (format == MergeOutputFormat.Tiff16 && fw * (double)fh * scale * scale * 6 > WorkerLimits.MaxTiffBytes)
+        {
+            scale = StepBelow(Math.Sqrt(WorkerLimits.MaxTiffBytes / (6.0 * fw * fh)));
+            reason = MergeTexts.Note("size-reduced:tiff-size", fw, fh, scale);
         }
 
         if (budget > 0 && peakFull * scale * scale > budget)
         {
             while (scale > 0.1 && peakFull * scale * scale > budget)
             {
-                scale = StepBelow(scale - 1e-9);
+                scale = StepBelow(scale - 1e-6); // nächste kleinere Stufe (mit -1e-9 kam wegen der Toleranz dieselbe zurück: Endlosschleife)
             }
 
-            reduction = MergeTexts.Note("size-reduced:memory", current.FullWidth, current.FullHeight, scale, peakFull);
+            reason = MergeTexts.Note("size-reduced:memory", fw, fh, scale, peakFull);
         }
 
-        var w = (int)Math.Round(current.FullWidth * scale);
-        var h = (int)Math.Round(current.FullHeight * scale);
-        var sourceMp = _sources.Sum(s => (s.Width ?? 4000) * (double)(s.Height ?? 3000)) / 1e6;
-        var outMp = w * (double)h / 1e6;
-        var seconds = 8 + 0.15 * sourceMp * scale * scale + 0.2 * outMp;
-        return new MergeEstimate(w, h, scale, reduction, (long)(peakFull * scale * scale), available, TimeSpan.FromSeconds(seconds), (long)(w * (double)h * 0.25));
+        var w = (int)Math.Round(fw * scale);
+        var h = (int)Math.Round(fh * scale);
+        var disk = format == MergeOutputFormat.Tiff16 ? (long)(w * (double)h * 6) + 1_000_000 : (long)(w * (double)h * 0.25);
+        return new MergeSizeEstimate(size, w, h, scale, reason is null, reason, (long)(peakFull * scale * scale), disk, size != MergeSize.Full && target >= 0.999);
     }
 
-    private long PeakFromPreview(MergePreview preview)
-        => _lastFullPeak > 0 ? _lastFullPeak : (long)(1.25 * (_sources.Sum(s => (s.Width ?? 4000) * (double)(s.Height ?? 3000) * 3) + preview.FullWidth * (double)preview.FullHeight * 13.4) + 300e6);
+    /// <summary>Pixel aller Quellen in voller Größe (aus dem Hilfsprozess; der Katalog kennt bei DNG nur die eingebettete Vorschau).</summary>
+    private double SourcePixels()
+        => _estimate?.Sources is { Count: > 0 } reports
+            ? reports.Sum(r => r.Width * (double)r.Height)
+            : _sources.Sum(s => (s.Width ?? 4000) * (double)(s.Height ?? 3000));
+
+    private long PeakFromPreview(MergePreview preview, int bits)
+    {
+        if (_lastFullPeak > 0)
+        {
+            return _lastFullPeak;
+        }
+
+        // Quellen 3 bzw. 6 Byte je Pixel (16 bit), Leinwand 13,4 Byte (Pyramide) plus bei 16 bit das Ergebnis in 16 bit (6 Byte)
+        var bytesPerSource = _estimate?.Sources is { Count: > 0 } reports
+            ? reports.Sum(r => r.Width * (double)r.Height * (r.Bits == 16 ? 6 : 3))
+            : _sources.Sum(s => (s.Width ?? 4000) * (double)(s.Height ?? 3000) * 3);
+        var canvas = preview.FullWidth * (double)preview.FullHeight;
+        return (long)(1.25 * (bytesPerSource + canvas * (13.4 + (bits == 16 ? 6 : 0))) + 300e6);
+    }
 
     private long _lastFullPeak;
 
@@ -448,10 +543,19 @@ internal sealed class MergePreviewSession : IMergePreviewSession
         try
         {
             var settings = await _owner.SettingsStore.LoadAsync(token).ConfigureAwait(false);
+            var format = options.Format ?? settings.Format;
+            var size = options.Size ?? settings.Size;
+            if (format == MergeOutputFormat.Tiff16)
+            {
+                resultPath = Path.ChangeExtension(resultPath, ".tif");
+            }
+
             using var heavy = await EnterHeavyAsync(activity, token).ConfigureAwait(false);
             Directory.CreateDirectory(_workDir);
-            var spec = Spec(shown, preview: false);
-            var request = new RenderRequestData(_specs, _estimate!.Alignment, spec with { Projection = (WireProjection)(int)preview.Projection }, resultPath, settings.JpegQuality, MergeMemoryBudget.Budget());
+            var spec = Spec(shown, preview: false) with { Scale = TargetScale(size, preview.FullWidth, preview.FullHeight) };
+            var fill = await FillCallbackAsync(shown, preview, options, token).ConfigureAwait(false);
+            var request = new RenderRequestData(_specs, _estimate!.Alignment, spec with { Projection = (WireProjection)(int)preview.Projection }, resultPath, settings.JpegQuality, MergeMemoryBudget.Budget(),
+                (WireOutputFormat)(int)format, _estimate.Development, fill);
             var rendered = await _owner.Stitcher.RenderAsync(
                 request,
                 p => Report(p, saving: true, estimating: false, activity),
@@ -469,7 +573,7 @@ internal sealed class MergePreviewSession : IMergePreviewSession
 
             activity?.Report(980, 1000, "Aufnahmedaten schreiben");
             var notes = rendered.Notes.Select(code => MergeTexts.Note(code, rendered.FullWidth, rendered.FullHeight, rendered.Scale, rendered.FullPeakBytes)).Where(n => n is not null).Select(n => n!).ToList();
-            var saved = await StoreAsync(preview, shown, options, settings, rendered, resultPath, activity, token).ConfigureAwait(false);
+            var saved = await StoreAsync(preview, shown, options, settings, rendered, resultPath, activity, token, format, size).ConfigureAwait(false);
             if (!saved.Success)
             {
                 activity?.Fail("Nicht gespeichert", saved.Error);
@@ -495,7 +599,7 @@ internal sealed class MergePreviewSession : IMergePreviewSession
                 headline is not null ? $"{methodName} gespeichert · {headline.Text}" : $"{methodName} gespeichert",
                 ActivityState.Succeeded,
                 actions));
-            return saved with { Notes = [.. notes, .. saved.Notes] };
+            return saved with { Notes = [.. notes, .. saved.Notes], Format = format, Bits = rendered.Bits };
         }
         catch (OperationCanceledException)
         {
@@ -541,8 +645,23 @@ internal sealed class MergePreviewSession : IMergePreviewSession
     /// als neue Datei in den Katalog (CreateMerged-Batch); danach Album, Nutzung, Meldung und Vorauswahl — jeder dieser Schritte
     /// einzeln abgefangen: nach dem Katalogeintrag ist das Ergebnis gespeichert, ein Fehler dort wird nur Hinweis (0.5.48).
     /// </summary>
+    /// <summary>
+    /// LaMa für die Lücken (Stufe 3): nur bei „Lücken füllen“ bzw. 2 : 1-Kugel, wenn das Modell geladen ist und der Aufrufer es nicht
+    /// abwählt; sonst null (der Hilfsprozess füllt selbst mit OpenCV).
+    /// </summary>
+    private async Task<Func<IReadOnlyList<FillPatch>, CancellationToken, Task<IReadOnlyList<int>>>?> FillCallbackAsync(MergeOptions shown, MergePreview preview, MergeSaveOptions options, CancellationToken ct)
+    {
+        var fills = shown.Crop == MergeCrop.Fill || (preview.Projection == PanoramaProjection.Spherical360 && preview.SphereForm == MergeSphereForm.Full);
+        if (!fills || options.UseInpaintModel == false || _owner.Inpainter is not { } inpainter || !await inpainter.IsAvailableAsync(ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return (patches, token) => inpainter.FillAsync(patches, token);
+    }
+
     private async Task<MergeSaveResult> StoreAsync(MergePreview preview, MergeOptions shown, MergeSaveOptions options, MergeSettings settings, ComposeResult rendered, string resultPath,
-        IActivityHandle? activity, CancellationToken ct)
+        IActivityHandle? activity, CancellationToken ct, MergeOutputFormat format = MergeOutputFormat.Jpeg, MergeSize size = MergeSize.Full)
     {
         // Nur die im Ergebnis verwendeten Quellen zählen (Katalog-Verknüpfung, Zeit/Ort/Kamera, gemeinsame Tags, Anzahl);
         // ausgelassene stehen nur im Rezept
@@ -583,7 +702,7 @@ internal sealed class MergePreviewSession : IMergePreviewSession
         }
 
         var first = rows[0];
-        var target = MergeNaming.TargetPath(Path.GetDirectoryName(pathOf[first.Id])!, first.Name, settings);
+        var target = MergeNaming.TargetPath(Path.GetDirectoryName(pathOf[first.Id])!, first.Name, settings, format == MergeOutputFormat.Tiff16 ? ".tif" : ".jpg");
         var recipe = new MergeRecipe(
             MergeRecipe.CurrentVersion,
             Request.Method,
@@ -594,7 +713,10 @@ internal sealed class MergePreviewSession : IMergePreviewSession
             _estimate!.Alignment,
             rendered.Scale,
             AppName(),
-            shown.ColorBoost ?? MergeLimits.ColorBoostDefault);
+            shown.ColorBoost ?? MergeLimits.ColorBoostDefault,
+            _estimate.Development,
+            format,
+            size);
         var create = new MergeCreateRequest(
             rows.Select(r => r.Id).ToList(),
             resultPath,
@@ -700,7 +822,7 @@ internal sealed class MergePreviewSession : IMergePreviewSession
             fallback = useFileGps ? null : coordinate;
         }
 
-        MergeExifWriter.Write(resultPath, new MergeExifInput(
+        var input = new MergeExifInput(
             time is not null ? pathOf[time.Id] : pathOf[rows[0].Id],
             gpsPath,
             fallback,
@@ -711,7 +833,16 @@ internal sealed class MergePreviewSession : IMergePreviewSession
             rendered.Height,
             MergeTexts.Method(Request.Method),
             rows.Count,
-            equirect));
+            equirect);
+        // TIFF (Stufe 3): Metadaten hinten anhängen, ohne die Bilddaten zu lesen; JPEG wie bisher
+        if (string.Equals(Path.GetExtension(resultPath), ".tif", StringComparison.OrdinalIgnoreCase))
+        {
+            MergeExifWriter.WriteTiff(resultPath, input);
+        }
+        else
+        {
+            MergeExifWriter.Write(resultPath, input);
+        }
     }
 
     /// <summary>Zeitversatz, wie ihn die Datei selbst nennt (<c>OffsetTimeOriginal</c>; Katalog bzw. frisch gelesen), sonst null.</summary>

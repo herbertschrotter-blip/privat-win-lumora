@@ -1,5 +1,8 @@
 namespace Lumora.Imaging.Merge;
 
+/// <summary>Wie eine Quelle gelesen wurde (Stufe 3): Datei, Leseweg, Genauigkeit beim Speichern, volle Maße, Rückfallgrund (Code).</summary>
+public sealed record MergeSourceReport(int FileId, MergeSourceDecode Decode, int Bits, int Width, int Height, string? Fallback);
+
 /// <summary>Fehler von „Zusammenfügen“ mit verständlichem Grund (Oberfläche zeigt <see cref="Exception.Message"/>).</summary>
 public sealed class MergeException(string message, Exception? inner = null) : Exception(message, inner);
 
@@ -20,6 +23,14 @@ public interface IMergeService
     /// </summary>
     Task<MergeAnalysis> AnalyzeAsync(IReadOnlyList<int> fileIds, CancellationToken ct = default);
 
+    /// <summary>
+    /// Analyse mit Quelle (Stufe 3): Fotos mit JPEG- und RAW-Fassung nach <paramref name="source"/>; Automatisch = RAW, wenn für alle
+    /// eingebundenen Fotos ein unterstütztes DNG da ist, sonst JPEG. RAW ohne JPEG-Geschwister wird immer als RAW gelesen (eigene
+    /// 16-bit-Entwicklung bzw. Raw-Bilderweiterung), Gründe in <see cref="MergeAnalysis.Source"/> und den Hinweisen.
+    /// </summary>
+    Task<MergeAnalysis> AnalyzeAsync(IReadOnlyList<int> fileIds, MergeSourceChoice source, CancellationToken ct = default)
+        => AnalyzeAsync(fileIds, ct);
+
     /// <summary>Neue Vorschau-Sitzung (rechnet erst mit <see cref="IMergePreviewSession.StartAsync"/>); eine je Fenster.</summary>
     IMergePreviewSession OpenPreviewSession(MergeRequest request);
 
@@ -33,6 +44,10 @@ public interface IMergeService
 
     /// <summary>Nur die zuletzt gewählte Form der Kugel merken (Fenster, Abnahme Nr. 4).</summary>
     Task RememberSphereFormAsync(MergeSphereForm form, CancellationToken ct = default);
+
+    /// <summary>Nur Quelle, Format bzw. Größe merken (Stufe 3, Fenster; null = unverändert).</summary>
+    Task RememberChoicesAsync(MergeSourceChoice? source, MergeOutputFormat? format, MergeSize? size, CancellationToken ct = default)
+        => Task.CompletedTask;
 
     /// <summary>
     /// true, solange ein Speichern läuft — auch nach „Im Hintergrund weiterrechnen“ ohne Fenster. Ende der Katalog-Sitzung,
@@ -88,6 +103,15 @@ public interface IMergePreviewSession : IAsyncDisposable
 
     /// <summary>Schätzung für volle Auflösung (Größe bzw. größte passende Stufe, Speicher, Zeit, Platz).</summary>
     MergeEstimate Estimate();
+
+    /// <summary>
+    /// Schätzung für Format und Größe (Stufe 3): <see cref="MergeEstimate.Sizes"/> nennt je Größe (voll, 16K, 8K) machbar ja/nein mit
+    /// Grund und Zahl; die übrigen Felder gelten für <paramref name="size"/>. null = Einstellungen.
+    /// </summary>
+    MergeEstimate Estimate(MergeOutputFormat? format, MergeSize? size) => Estimate();
+
+    /// <summary>Wie die Quellen gelesen wurden (nach der ersten Vorschau; Stufe 3): Leseweg, Genauigkeit, Rückfallgrund je Foto.</summary>
+    IReadOnlyList<MergeSourceReport> SourceReports => [];
 
     /// <summary>
     /// Volle Auflösung rechnen, prüfen (nie still speichern), Aufnahmedaten schreiben und als neue Datei neben dem ersten

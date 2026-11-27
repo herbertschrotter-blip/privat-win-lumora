@@ -141,6 +141,8 @@ internal static class Program
                         EstimateRequest e => jobs.Estimate(e, Progress, ct),
                         ComposeRequest c => jobs.Compose(c, Progress, ct),
                         RenderRequest r => jobs.Render(r, Progress, ct),
+                        FillRequest f => jobs.Fill(f, Progress, ct), // Stufe 3: gefüllte Ausschnitte (LaMa) einsetzen
+                        CapabilitiesRequest c => jobs.Capabilities(c),
                         OverlapRequest o => Series.OverlapJob.Run(o, Progress, ct), // Serien-Erkennung, Stufe C (0.5.52)
                         DebugRequest { Action: "hang" } => Hang(),
                         DebugRequest { Action: "native-threads" } n => new ReadyMessage { Id = n.Id, ProtocolVersion = WorkerProtocol.Version, OpenCvVersion = Cv2.GetVersionString() ?? string.Empty, Threads = WorkerThreads.Native },

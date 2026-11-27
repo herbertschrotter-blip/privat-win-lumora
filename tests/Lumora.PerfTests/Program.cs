@@ -14,6 +14,7 @@ internal static class Program
     private const string SpikeCaptureDate = "spike12-capture-date";
     private const string SpikePlaces = "spike13-places";
     private const string SpikeDuplicates = "spike15-duplicates";
+    private const string Stage3Merge = "stufe3-messung";
 
     public static async Task<int> Main(string[] args)
     {
@@ -34,6 +35,7 @@ internal static class Program
             SpikeCaptureDate => await Spikes.Metadata.Spike12CaptureDate.RunAsync(args[1..]),
             SpikePlaces => await Spikes.Metadata.Spike13Places.RunAsync(args[1..]),
             SpikeDuplicates => await Spikes.Duplicates.Spike15Duplicates.RunAsync(args[1..]),
+            Stage3Merge => await Spikes.Merge.Stage3Measurement.RunAsync(args[1..]),
             _ => UnknownCommand(args[0]),
         };
     }
@@ -68,5 +70,7 @@ internal static class Program
         Console.WriteLine("    Orte: GPS-Leser je Datei gegen WIC, Ortsnamen (Nearest/Suche), Nachtragen, EXIF-Schreiben (ADR-0050).");
         Console.WriteLine($"  {SpikeDuplicates} [--root PATH] [--limit 300] [--hash-limit 1500] [--rows 500000] [--work PATH]");
         Console.WriteLine("    Doppelte: Größen-Vorfilter, SHA-256-Durchsatz, pHash-Abstände, Gruppieren, SQL auf 500 000 Dateien (ADR-0053).");
+        Console.WriteLine($"  {Stage3Merge} list | render <Satz> [jpeg|tiff] [own|codec] [keep] | stack [Art]");
+        Console.WriteLine("    Panorama Stufe 3: DNG-Serien über den Hilfsprozess (LUMORA_STAGE3_CATALOG, LUMORA_STAGE3_OUT, LUMORA_IMAGING_WORKER; ADR-0078).");
     }
 }

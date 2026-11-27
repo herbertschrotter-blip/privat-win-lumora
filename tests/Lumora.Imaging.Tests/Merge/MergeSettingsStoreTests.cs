@@ -54,4 +54,21 @@ public sealed class MergeSettingsStoreTests : IAsyncLifetime
         loaded.SphereForm.Should().Be(MergeSphereForm.Full);
         loaded.SubfolderName.Should().Be("Ergebnisse", "Merken schreibt nur seinen eigenen Schlüssel");
     }
+
+    [Fact]
+    public async Task Quelle_Format_und_Groesse_haben_Standardwerte_und_lassen_sich_einzeln_merken()
+    {
+        var store = new MergeSettingsStore(_fx.ContextFactory);
+        var first = await store.LoadAsync();
+        (first.Source, first.Format, first.Size).Should().Be((MergeSourceChoice.Auto, MergeOutputFormat.Jpeg, MergeSize.Full), "Abnahme Nr. 11: volle Größe, JPEG Q92");
+
+        await store.SaveAsync(first with { Source = MergeSourceChoice.Jpeg, Format = MergeOutputFormat.Tiff16, Size = MergeSize.K16, ColorBoost = 90 });
+        await store.RememberChoicesAsync(null, null, MergeSize.K8);
+        var loaded = await store.LoadAsync();
+        (loaded.Source, loaded.Format, loaded.Size, loaded.ColorBoost).Should().Be((MergeSourceChoice.Jpeg, MergeOutputFormat.Tiff16, MergeSize.K8, 90));
+
+        await store.RememberChoicesAsync(MergeSourceChoice.Raw, MergeOutputFormat.Jpeg, null);
+        loaded = await store.LoadAsync();
+        (loaded.Source, loaded.Format, loaded.Size).Should().Be((MergeSourceChoice.Raw, MergeOutputFormat.Jpeg, MergeSize.K8));
+    }
 }

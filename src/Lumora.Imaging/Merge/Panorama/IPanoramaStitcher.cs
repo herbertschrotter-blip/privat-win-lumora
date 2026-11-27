@@ -20,13 +20,22 @@ public interface IPanoramaStitcher
 }
 
 /// <summary>Daten für <see cref="IPanoramaStitcher.RenderAsync"/>.</summary>
+/// <param name="Format">JPEG oder TIFF 16 bit (Stufe 3).</param>
+/// <param name="Development">Entwicklung der DNG-Quellen aus der Vorschau (gleiche Farbe), null = ohne DNG bzw. selbst bestimmen.</param>
+/// <param name="Fill">
+/// Lücken außerhalb füllen (LaMa, Stufe 3): bekommt die verkleinerten Ausschnitte, füllt sie (Ausgabe an <c>FillPatch.OutputPath</c>) und
+/// nennt die gefüllten; null = nur die eigene Füllung des Hilfsprozesses.
+/// </param>
 public sealed record RenderRequestData(
     IReadOnlyList<SourceSpec> Sources,
     AlignmentSpec Alignment,
     ComposeSpec Settings,
     string OutputPath,
     int JpegQuality,
-    long MaxBytes);
+    long MaxBytes,
+    WireOutputFormat Format = WireOutputFormat.Jpeg,
+    RawDevelopSpec? Development = null,
+    Func<IReadOnlyList<FillPatch>, CancellationToken, Task<IReadOnlyList<int>>>? Fill = null);
 
 /// <summary>Eine Vorschau-Sitzung des Panorama-Werkzeugs.</summary>
 public interface IPanoramaStitchSession : IAsyncDisposable
@@ -53,7 +62,7 @@ public sealed class WorkerPanoramaStitcher(IImagingWorkerHost host) : IPanoramaS
         ArgumentNullException.ThrowIfNull(request);
         await using var worker = await host.StartAsync(threads, ct).ConfigureAwait(false);
         started?.Invoke(worker);
-        return await worker.RunAsync<ComposeResult>(
+        var result = await worker.RunAsync<ComposeResult>(
             id => new RenderRequest
             {
                 Id = id,
@@ -63,9 +72,30 @@ public sealed class WorkerPanoramaStitcher(IImagingWorkerHost host) : IPanoramaS
                 OutputPath = request.OutputPath,
                 JpegQuality = request.JpegQuality,
                 MaxBytes = request.MaxBytes,
+                Format = request.Format,
+                MaxEdge = request.Format == WireOutputFormat.Tiff16 ? WorkerLimits.MaxTiffEdge : WorkerLimits.MaxJpegEdge,
+                Development = request.Development,
+                ExternalFill = request.Fill is not null,
             },
             progress,
             ct).ConfigureAwait(false);
+        if (!result.AwaitingFill)
+        {
+            return result;
+        }
+
+        // Stufe 3: Lücken mit LaMa füllen (in Lumora), dann setzt der Hilfsprozess die Ausschnitte weich ein und schreibt
+        IReadOnlyList<int> done = [];
+        try
+        {
+            done = await request.Fill!(result.FillPatches, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            done = []; // bleibt bei der eigenen Füllung
+        }
+
+        return await worker.RunAsync<ComposeResult>(id => new FillRequest { Id = id, Done = done }, progress, ct).ConfigureAwait(false);
     }
 
     private sealed class Session(ImagingWorkerProcess worker) : IPanoramaStitchSession

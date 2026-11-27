@@ -311,7 +311,7 @@ internal static class Deghost
         using var g = new Mat();
         Cv2.CvtColor(bgr, g, ColorConversionCodes.BGR2GRAY);
         using var f = new Mat();
-        g.ConvertTo(f, MatType.CV_32F);
+        g.ConvertTo(f, MatType.CV_32F, Depth.To8Scale(bgr)); // in 8-bit-Stufen (Schwellen), auch bei 16-bit-Quellen
         using var mu = new Mat();
         Cv2.GaussianBlur(f, mu, new Size(0, 0), 6);
         using var d = new Mat();
