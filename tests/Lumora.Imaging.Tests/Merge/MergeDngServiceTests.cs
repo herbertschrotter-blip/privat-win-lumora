@@ -287,14 +287,18 @@ public sealed class MergeDngServiceTests : IAsyncLifetime
 
         (await series.GetAsync(oneClickId))!.IsMerged.Should().BeTrue();
 
-        // Stapel nebenbei mit der zweiten DNG-Serie
+        // Stapel nebenbei mit der zweiten DNG-Serie — der Plan nennt „aus RAW“ (Stufe 3 Teil B), der Lauf schreibt TIFF 16 bit
         var batch = new SeriesBatchMerge(series, merge, settings, _ops, _activities, _foreground);
-        var result = await batch.RunAsync(new SeriesBatchRequest([stackId], Background: true));
+        var plan = await batch.PlanAsync([stackId]);
+        (plan.FromRaw, plan.FromDng16, plan.Source, plan.Format).Should().Be((1, 1, MergeSourceChoice.Auto, MergeOutputFormat.Jpeg));
+        var result = await batch.RunAsync(new SeriesBatchRequest([stackId], Background: true, Format: MergeOutputFormat.Tiff16));
         result.Skipped.Should().BeEmpty(string.Join(" ", result.Skipped.Select(s => s.Reason)));
         result.Saved.Should().ContainSingle();
         await using var ctx = _fx.CreateContext();
-        var recipes = await ctx.MergedPhotos.AsNoTracking().Select(m => m.RecipeJson).ToListAsync();
-        recipes.Select(MergeRecipe.FromJson).Should().HaveCount(2).And.OnlyContain(r => r!.Development != null);
+        var recipes = await ctx.MergedPhotos.AsNoTracking().OrderBy(m => m.FileId).Select(m => m.RecipeJson).ToListAsync();
+        recipes.Select(MergeRecipe.FromJson).Should().HaveCount(2).And.OnlyContain(r => r!.Development != null && r.Bits == 16 && r.RawSources > 0);
+        MergeRecipe.FromJson(recipes[^1])!.Format.Should().Be(MergeOutputFormat.Tiff16, "das Format aus dem Stapel-Dialog");
+        (await ctx.Files.AsNoTracking().SingleAsync(f => f.Id == result.Saved[0].ResultFileId)).Name.Should().EndWith("_panorama.tif");
     }
 
     /// <summary>Ersatz für LaMa: füllt jede Maske mit Magenta.</summary>

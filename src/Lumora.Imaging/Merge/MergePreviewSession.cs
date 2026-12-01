@@ -716,7 +716,10 @@ internal sealed class MergePreviewSession : IMergePreviewSession
             shown.ColorBoost ?? MergeLimits.ColorBoostDefault,
             _estimate.Development,
             format,
-            size);
+            size,
+            _estimate.Sources.Count(r => r.Index >= 0 && r.Index < _sources.Count && !dropped.Contains(r.Index) && (MergeSourceDecode)(int)r.Decoder != MergeSourceDecode.Standard),
+            RenderBits,
+            _estimate.Sources.Count(r => r.Index >= 0 && r.Index < _sources.Count && !dropped.Contains(r.Index) && (MergeSourceDecode)(int)r.Decoder == MergeSourceDecode.Dng16));
         var create = new MergeCreateRequest(
             rows.Select(r => r.Id).ToList(),
             resultPath,

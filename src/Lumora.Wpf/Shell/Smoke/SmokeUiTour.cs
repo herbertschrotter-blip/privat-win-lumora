@@ -33,15 +33,23 @@ namespace Lumora.Shell.Smoke;
 /// optional <c>LUMORA_SMOKE_EXIT=1</c>. Liest nur — außer „gesehen“ beim Öffnen einer Serie im kopierten Katalog; keine
 /// Datei-Operation, kein Download. Protokoll und Messdatei nennen nur Zahlen, nie Ordner- oder Dateinamen.
 /// </summary>
-internal static class SmokeUiTour
+internal static partial class SmokeUiTour
 {
     public const string Variable = "LUMORA_UI_TOUR";
 
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(300);
 
-    public static bool IsRequested => string.Equals(Environment.GetEnvironmentVariable(Variable), "series", StringComparison.OrdinalIgnoreCase);
+    /// <summary><c>series</c> (Stufe 2 Teil B) oder <c>stage3</c> (Stufe 3 Teil B: Fenster mit DNG-Serie, Probe-Vorschau, Einstellungen, Stapel).</summary>
+    public static bool IsRequested => IsSeriesTour || IsStage3Tour;
 
-    public static async Task RunAsync(IServiceProvider services, INavigationService navigation, ILogger logger, string shots)
+    private static bool IsSeriesTour => string.Equals(Environment.GetEnvironmentVariable(Variable), "series", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsStage3Tour => string.Equals(Environment.GetEnvironmentVariable(Variable), "stage3", StringComparison.OrdinalIgnoreCase);
+
+    public static Task RunAsync(IServiceProvider services, INavigationService navigation, ILogger logger, string shots)
+        => IsStage3Tour ? RunStage3Async(services, navigation, logger, shots) : RunSeriesAsync(services, navigation, logger, shots);
+
+    private static async Task RunSeriesAsync(IServiceProvider services, INavigationService navigation, ILogger logger, string shots)
     {
         Directory.CreateDirectory(shots);
         var report = new StringBuilder();

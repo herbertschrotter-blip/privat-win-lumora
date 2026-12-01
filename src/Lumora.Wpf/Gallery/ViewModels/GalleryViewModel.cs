@@ -155,7 +155,8 @@ public sealed partial class GalleryViewModel : ObservableObject
         Lumora.Services.Cloud.ICloudFileService? cloudFiles = null,
         Lumora.Merge.MergeGalleryActions? merge = null,
         Lumora.Imaging.Series.ISeriesService? series = null,
-        Lumora.SeriesUi.SeriesBatchStarter? seriesBatch = null)
+        Lumora.SeriesUi.SeriesBatchStarter? seriesBatch = null,
+        Lumora.Imaging.Series.ISeriesProbePreviewService? seriesProbe = null)
     {
         InitTours(tours, appConnect, navigation); // Filter „Tour“ (ADR-0073 Stufe 7, Mockup 24, GalleryViewModel.Tours.cs)
         _rotation = rotation; // Rückgängig für „Drehen“ (ADR-0068, GalleryViewModel.Rotation.cs)
@@ -194,7 +195,7 @@ public sealed partial class GalleryViewModel : ObservableObject
         InitEnhance(enhance); // Foto verbessern: Marke „2 Fassungen“, beste Fassung, Stapel (GalleryViewModel.Enhance.cs, ADR-0071)
         InitCloud(cloudFiles); // OneDrive: Wolken-Marke, Platzhalter nur sichtbar anfordern, Behalten/Freigeben (GalleryViewModel.Cloud.cs, ADR-0077)
         InitMerge(merge); // Zusammenfügen: Menü, Aktionsleiste, Ergebnis-Marke (GalleryViewModel.Merge.cs, ADR-0078)
-        InitSeries(series, seriesBatch); // Serien: Rahmen, Chip, Serien-Leiste, Stapel (GalleryViewModel.Series.cs, ADR-0078 Teil B)
+        InitSeries(series, seriesBatch, seriesProbe); // Serien: Rahmen, Chip, Serien-Leiste, Stapel (GalleryViewModel.Series.cs, ADR-0078 Teil B)
     }
 
     // ---- Gebundene Daten ---------------------------------------------------------------------

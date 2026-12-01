@@ -596,7 +596,8 @@ der Erkennung und dem Stapel (Stufe 2) bequem abarbeiten, und RAW, 16K und „Vo
 > Teil B), Stufe 2 ebenso (0.5.52 Teil A: Erkennung, Schema, Hintergrund, Dienste — Nachtrag 0.5.52; 0.5.53 Teil B: Oberfläche —
 > Nachtrag 0.5.53, Befunde 0.5.54) und von Herbert am 2026-11-26 abgenommen (Abschnitt „Abnahme Stufe 2 — 2026-11-26“ am Ende).
 > Stufe 3 ist dreigeteilt: Teil A (ohne Oberfläche — eigene 16-bit-Entwicklung der DNG, TIFF 16 bit, Größenwahl, Lückenfüllung mit
-> LaMa, Probe-Vorschau als Dienst) gebaut in 0.5.56 (Nachtrag 0.5.56), Teil B (Oberfläche) und Teil C (Hugin) folgen.
+> LaMa, Probe-Vorschau als Dienst) gebaut in 0.5.56 (Nachtrag 0.5.56), Teil B (Oberfläche samt den Resten aus Stufe 2) gebaut in 0.5.57
+> (Nachtrag 0.5.57), Teil C (Hugin) folgt.
 
 ### 20. Ausblick (nicht Teil dieses Vorhabens)
 
@@ -1543,7 +1544,12 @@ Gegen die Abnahme in Punkt 19, gemessen an einer Kopie seines Katalogs nach dem 
 | Zylinder | 43 | 17 | 17 | je 21 |
 | Perspektive | 6 | 1 | 1 | 9 |
 | Vertikal | 3 | 5 | 5 | 4 × 3, 1 × 4 |
+| andere Bildzahl, Aufnahmeart nach dem Gimbal | 10 | — | — | — |
 | zusammen | 110 | 38 | 38 | — |
+
+Gezählt nach der vorgeschlagenen Aufnahmeart (Stand nach 0.5.54). Die Abnahme-Messung in Nachtrag 0.5.52 Nr. 15 zählte nach der
+Bildzahl und führte vier Ordner mit abweichender Bildzahl getrennt; sie stehen hier bei Zylinder bzw. Vertikal. Die 34 s stammen aus
+Herberts Protokoll (Lumora 0.5.54, warmer Datei-Cache); Nachtrag 0.5.52 Nr. 15 maß den ersten Lauf mit kaltem Cache (85,5 s).
 
 Im Katalog liegen erst 38 der 110 Drohnen-Ordner; alle 38 sind als Panorama-Serie mit der Aufnahmeart aus den Gimbal-Winkeln
 erkannt. Die übrigen 72 werden erkannt, sobald Herbert sie einliest — derselbe Weg, nicht eigens nachgemessen. Der Erstlauf hat
@@ -1762,3 +1768,127 @@ Stapel liefen für sie bisher ins Leere (Nachtrag 0.5.46 Nr. 10). Entscheidungen
     Bildern; LaMa nur mit Ersatz-Motor geprüft (das echte Modell an einem echten Panorama mit Lücken noch nicht); Vorschaubild eines
     TIFF über 2 GB nicht gemessen; bekannter Wettlauf im Rauchtest „Ordner in den Papierkorb → Rückgängig“ (`UNIQUE constraint
     failed: Thumbnails`) unverändert.
+
+## Nachtrag 0.5.57 — Bau Stufe 3 Teil B (Claude; Oberfläche für Quelle, Größe, TIFF, Probe-Vorschau, Reste aus Stufe 2)
+
+Teil B baut die Oberfläche auf den Schnittstellen aus Teil A (Nachtrag 0.5.56 Nr. 13) und die offenen Reste aus Stufe 2 (Nachtrag 0.5.53
+Nr. 19). Entscheidungen beim Bau, wo der Text oben offen war oder abweicht:
+
+1. **Quelle im Fenster** (`MergeViewModel.Output.cs`, rechts oben vor der Aufnahmeart — sie bestimmt, welche Dateien gelesen werden): drei
+   Knöpfe Automatisch / JPEG / RAW, darunter der Satz der Analyse (`MergeSourceSummary.Reason`) und die Hinweise (`raw-dng`, `raw-codec`,
+   `raw-replaced`, `raw-excluded`, je Grund-Code des DNG-Kopfs ein Satz über `MergeTexts.RawReason`, nach der ersten Vorschau „Gelesen: 26 ×
+   DNG · eigene 16-bit-Entwicklung“ aus `SourceReports`). Diese Hinweise stehen nur dort, nicht mehr im Streifen über der Bühne. Ohne
+   JPEG/RAW-Paar (`ChoiceMatters` falsch — etwa die Drohnen-Ordner nur mit DNG) sind die Knöpfe ausgegraut, der Satz sagt „Nur RAW: …“.
+   **Ein Wechsel** analysiert mit der neuen Wahl neu (andere Dateien: JPEG- statt RAW-Fassung), baut den Filmstreifen neu — die Haken
+   bleiben je Foto über alle Fassungen (`MergeSourceItem.PhotoFileIds`) — und startet eine **neue Vorschau-Sitzung** (statt `UpdateAsync`
+   mit anderer Quelle in derselben Sitzung): sonst zeigte der Filmstreifen JPEG, während die Sitzung RAW rechnet. Gemerkt wird die Wahl erst
+   nach gelungener Analyse; scheitert sie, springt der Knopf zurück. Liegt die andere Fassung nur in OneDrive, fragt das Fenster wie beim
+   Öffnen. Die Filmstreifen-Marke nennt den Leseweg („DNG 16 bit“, „RAW 8 bit“).
+2. **Ausgabe JPEG / TIFF 16 bit** und **Größe Voll / 16K / 8K:** Ausgabe ändert nur Dateiendung und Schätzung (keine neue Vorschau). Die
+   Größen kommen aus `Estimate(format, size).Sizes`, je Größe ein Knopf mit Maßen, Megapixeln und Platz; nicht machbar (Speicher, JPEG- bzw.
+   TIFF-Kante, 4 GB) → ausgegraut mit dem Grund samt größter passender Größe, **mit der vollen Auflösung gleich** (Panorama kürzer als die
+   Stufe) → ausgegraut „wie die volle Auflösung“. Gewählt bleibt der Wunsch (Einstellung bzw. letzte Wahl), solange er machbar ist — ein
+   Wunsch „16K“ über einem kleineren Panorama gilt als „Voll“ (16K begrenzt nur) —, sonst die größte machbare kleinere Stufe; ist keine machbar, bleibt der Wunsch und der Hilfsprozess nimmt die größte passende Stufe (Hinweis am
+   Ergebnis). Ohne Größenliste (ältere Sitzung) zeigt das Fenster wie in Stufe 1 „Volle Auflösung“ bzw. „Größte passende“.
+3. **Lücken mit LaMa füllen:** Haken nur wählbar, wenn das Modell „Entfernen“ geladen ist (`IMergeService.IsInpaintModelReadyAsync`, neu —
+   das Fenster bleibt so ohne Zugriff auf `IMergeInpainter`); sonst ausgegraut mit Verweis auf „Modelle & Daten“. Der Hinweis sagt, wann
+   gefüllt wird („Lücken füllen“, Kugel als 2 : 1). An `MergeSaveOptions.UseInpaintModel` geht der Haken nur mit geladenem Modell.
+4. **Gemerkt** wird jede Wahl einzeln über `RememberChoicesAsync` (nur dieser Schlüssel); Werte aus dem Rezept („Neu berechnen…“ übernimmt
+   jetzt auch Format und Größe, `MergeStart.Format/Size`) sind keine neue Wahl. **Fertig-Ansicht:** Zeilen „Format“ („TIFF · 16 bit“, „JPEG
+   · 8 bit (gerechnet mit 16 bit)“) und „Quelle“ (Leseweg je Quelle). „Mit Hugin rechnen“ steht ausgegraut als „kommt später“ (Teil C).
+   Bedienung: alle Wahlen sind `RadioButton`/`CheckBox` mit `AutomationProperties.Name` bzw. `AutomationId`, per Tab und Pfeiltasten
+   erreichbar; Größen nennen ihren Grund auch im Namen („…, nicht wählbar“).
+5. **Einstellungen › Zusammenfügen:** Vorauswahl Quelle, Format und Größe in der Karte „Panorama“; Zustand der Raw-Bilderweiterung aus der
+   Prüfung des Rechen-Prozesses (`MergeAvailability.RawCodec/RawCodecVersion`: „vorhanden · Version …“, „fehlt“ mit Microsoft Store,
+   „unbekannt“). **Fehler gefunden und behoben (seit 0.5.56):** das Speichern der Seite schrieb `merge.source/format/size` mit den
+   Standardwerten zurück (der Datensatz kannte die neuen Felder nicht) — jede Änderung auf der Seite setzte die Vorauswahl des Fensters zurück.
+   Außerdem überschreibt die Seite nicht mehr, was das Fenster inzwischen gemerkt hat (Quelle, Format, Größe, Farbe kräftiger, Kugel-Form):
+   diese Schlüssel schreibt sie nur, wenn sie sie selbst geändert hat (Abgleich mit dem gespeicherten Stand vor jedem Speichern; dieselbe
+   Regel wie 0.5.48 „nur dieser Schlüssel“ im Fenster).
+6. **Probe-Vorschau in der Serien-Leiste** (`GallerySeriesViewModel.Probe.cs`, rechts in der Leiste, 280 px): nur für Panorama-Serien und nur
+   **auf Abruf** — wenn die Leiste die Serie zeigt; fertig und passend → nur abgerufen (`GetAsync`), sonst gerechnet (`RequestAsync`). Eine
+   andere Serie bricht die laufende Rechnung ab. Zustand rechnet (Ring) / bereit (Bild, „aus 24 von 26 Vorschaubildern — ungefähr“) / geht
+   nicht (Grund des Dienstes, „Probe-Vorschau rechnen“). Das Bild wird abseits des UI-Threads ohne Dateisperre geladen. Die Leiste folgt
+   `Changed` (Background-Priorität); weil ein Ereignis verspätet ankommen kann, gilt ein „rechnet“ nur, wenn der Dienst es noch so sieht
+   (sonst überholte es ein schon gezeigtes Bild). Vorrang, Threads und Ablage (im Container der versteckten Bibliothek) regelt der Dienst
+   aus Teil A. **Änderung am Dienst:** der Schlüssel der Datei enthält `ChangedAtUtc` nicht mehr — „gesehen“ (beim ersten Öffnen), „Keine
+   Serie“ und „wieder“ ändern das Bild nicht, machten die eben gerechnete Vorschau aber ungültig (jedes erste Öffnen rechnete doppelt);
+   Signatur, Zahl, Fotos samt Vorschaubild und Aufnahmeart decken jede Änderung des Bildes ab.
+7. **Stapel-Dialog:** `SeriesBatchPlan` nennt jetzt die Quelle der Einstellungen und je Serie, ob sie aus RAW gerechnet wird (dieselbe
+   Analyse wie im Fenster — Katalog und Dateiköpfe lokaler DNG, nie ein Download; „aus RAW“, sobald eine lesbare Quelle als RAW gelesen wird,
+   also auch unter „JPEG“, wenn Fotos nur als RAW vorliegen; eine nicht lesbare Serie zählt nur nicht mit), dazu die Vorauswahl von Format und Größe;
+   `SeriesBatchRequest.Format/Size` (null = Einstellungen) gehen in jedes `SaveAsync`. Die Quelle wählt der Dialog nicht (sie hinge je Serie
+   an einer neuen Analyse) — sie steht in den Einstellungen. Die Zeitschätzung rechnet für die Fotos der RAW-Serien × 1,4 (Lesen und
+   Entwickeln, Nachtrag 0.5.56 Nr. 16).
+8. **Lightbox-Info „Zusammengefügt“:** Quelle und Format mit Bit aus dem Rezept. Dafür trägt das Rezept drei neue Felder (`rawSources`: als
+   RAW gelesene, eingebundene Quellen, davon `dngSources` mit eigener Entwicklung; `bits`: Genauigkeit der Rechenkette) — gemischt nennt die
+   Zeile beide Lesewege. Ältere Rezepte ohne sie gelten als JPEG, 8 bit (bzw. 16 bit nur mit `development`). Kein Schema.
+9. **Reste aus Stufe 2:**
+   - **Serien im Rechtsklick der Lightbox:** die Lightbox lädt mit der Zeile „Zusammengefügt“ auch die Serie der Datei (`GetMarksAsync`, eine
+     kleine Abfrage) und gibt sie dem gemeinsamen Menü — „Serie mit n Fotos zusammenfügen…“ (Ein-Klick über `MergeGalleryActions`), „Serie
+     zeigen“ (Lightbox zu, Galerie mit Serien-Leiste), „Keine Serie“ bzw. „Wieder als Serie zeigen“. Für ein Ergebnis gibt es kein erneutes
+     „Serie … zusammenfügen“, wohl aber „Serie zeigen“.
+   - **Titelkachel nach dem Zusammenfügen ist das Ergebnis** (ändert Nachtrag 0.5.53 Nr. 4): `SeriesSql.CoverIds` nimmt das jüngste
+     vorhandene Ergebnis der Serie (`MergedPhotos.SeriesId`, nicht fehlend, nicht abgelehnt), **wenn es im Ordner der Serie liegt** — sonst
+     fiele die Serie aus der Seite ihres Ordners (Unterordner „zusammengefügt“, „eine Ebene höher“); dann bleibt das erste Foto. Nur über
+     `SeriesId` verknüpfte Ergebnisse zählen (eine freie Auswahl ohne Serie bleibt beim ersten Foto). `GetMarksAsync` liefert für ein
+     Ergebnis eine Marke mit `IsResult` — Rahmen und Titelkachel nur in „eine Kachel je Serie“, sonst trägt das Ergebnis nur seine
+     Ergebnis-Marke.
+   - **Arten und Zustand im intelligenten Album** (`SmartAlbumFilter.Series`: Arten über ihren Namen, Zustand als Text, „eine Kachel je
+     Serie“); eine geöffnete Serie wird nicht gespeichert (ihre Id gilt nur bis zur nächsten Erkennung). Unbekannte Arten fallen mit Hinweis
+     weg wie andere Begriffe.
+   - **Falsch zugeordnete eigene Ergebnis-Datei lösen** (Nr. 11, Vorschlag aus Nachtrag 0.5.53 umgesetzt): „Zuordnung lösen“ in der
+     Lightbox-Zeile eines Ergebnisses „extern“ → `ISeriesService.DetachExternalResultAsync`: die `MergedPhotos`-Zeile bleibt als Grabstein mit
+     `Tools` = „extern-abgelehnt“, ohne Serie, ohne Quellen. Die Suche nach vorhandenen Ergebnissen überspringt jede Datei mit
+     `MergedPhotos`-Zeile, ordnet sie also nie wieder zu; Marke, Lightbox-Info, Titelkachel und abgeleiteter Zustand lesen den Grabstein
+     nicht — die Serie ist sofort wieder offen. Als Foto zählt die Datei wieder ganz: Stufe A der Erkennung und „Zur Serie hinzufügen“
+     lassen nur echte Ergebnisse aus (`Tools` ≠ „extern-abgelehnt“). Kein Schema; „Neu aufbauen“ trägt den Grabstein mit dem Ergebnis über die Pfade mit. Nur Ergebnisse „extern“
+     lassen sich lösen (eigene Lumora-Ergebnisse nimmt Rückgängig bzw. der Papierkorb zurück).
+10. **Rauchtest** (`SmokeScenario.MergeRaw.cs`, vor „Versteckte Bibliothek“): drei Ausschnitte der gezeichneten Szene als DNG und als JPEG
+    daneben, eingelesen; Fenster aus den JPEG: Automatisch → RAW (16 bit, Filmstreifen = die DNG), Wechsel auf JPEG (8 bit) und zurück, TIFF
+    16 bit, Größen, Speichern → TIFF 48 bit neben dem ersten Einzelbild, Quellen unverändert, Katalog mit den drei DNG verknüpft, Rezept mit
+    `format`/`rawSources`/`bits`, Lightbox-Info, Rückgängig; Vorauswahl danach wie vorher. **Der DNG-Schreiber** (`SmokeDngWriter`) liegt im
+    Rauchtest-Code von `Lumora.Wpf`: der Rauchtest läuft in Lumora.exe und erreicht `SyntheticDng` im Testprojekt nicht, und in
+    `Lumora.Imaging`/`.Protocol` wäre er Produktivcode, den keine Funktion braucht (Abweichung vom Hinweis in Nachtrag 0.5.56 Nr. 14, der
+    einen DNG-Schreiber im App-Code vermeiden wollte — er bleibt auf den Rauchtest beschränkt, ≈ 180 Zeilen, nur Little Endian, ohne
+    Opcodes).
+11. **UI-Rundgang** (`SmokeUiTour.Stage3.cs`, `LUMORA_UI_TOUR=stage3`): an einer Katalog-Kopie in eigenem `LUMORA_APPDATA` — Serien-Leiste
+    mit Probe-Vorschau einer DNG-Drohnen-Serie, Fenster mit derselben Serie (nur Vorschau, verworfen), Stapel-Dialog (nur geplant),
+    Einstellungen, je hell und dunkel; Hintergrund-Aufgaben ruhen währenddessen; Vorauswahl danach zurück. Die Fotos werden nur gelesen.
+    Bilder und Messdatei außerhalb des Repos (`werkzeuge\runs\stufe3-teilb-bilder`).
+12. **Messung** (UI-Rundgang, Herberts PC, Debug-Build, Kopie seines Katalogs; eine offene Kugel-Serie aus 26 DNG; Hintergrund pausiert;
+    Lauf 2 ist der letzte Rundgang nach allen Korrekturen, seine Zahlen stehen in `werkzeuge\runs\stufe3-teilb-bilder\messung.txt`;
+    Lauf 1 ist der Rundgang davor mit demselben Ablauf):
+
+    | Messung | Lauf 1 | Lauf 2 |
+    |---|---|---|
+    | Probe-Vorschau bis „bereit“ (Vorschaubilder entstanden erst beim Öffnen der Serie), Bild 2 265 × 507 (1,15 MP) | 19,3 s | 21,4 s |
+    | Scrollen der geöffneten Serie, 26 Kacheln à 320 px, je halbe Fensterhöhe bis zum Rendern, 6 Durchgänge abwechselnd — ohne Probe-Vorschau | Median 183 ms, längster Schritt 12,8 ms | Median 208 ms, längster Schritt 13,3 ms |
+    | dasselbe mit Probe-Vorschau in der Leiste | Median 192 ms (+5 %), längster Schritt 11,8 ms | Median 223 ms (+7 %), längster Schritt 16,6 ms |
+    | Fenster: erste Vorschau der Kugel aus 26 DNG (Lesen, Entwickeln auf 1 600 px, Ausrichten), Vorschau 4,9 MP, „speichert mit 16 bit (RAW)“ | 40 s | 44 s |
+    | Größen (Spitze geschätzt 8,2 GB): Voll 26 977 × 6 107 (165 MP), 16K 16 384 × 3 709, 8K 8 192 × 1 854 — alle machbar; TIFF voll ≈ 989 MB, JPEG ≈ 41 MB | 13,2 GB frei | 15,1 GB frei |
+    | Stapel-Plan über 35 offene Serien (17 aus RAW, 18 aus JPEG) | 2,0 s (erster Lauf 4,1 s, kalter Datei-Cache) | 2,0 s |
+
+    Die Probe-Vorschau liegt in der Leiste über der Liste; sie wird beim Scrollen nicht neu gezeichnet. Ihr Aufschlag (+9 bzw. +15 ms im
+    Median) ist kleiner als die Schwankung zwischen den beiden Läufen ohne sie (183 → 208 ms); der längste Schritt blieb in beiden Läufen
+    bei höchstens 16,6 ms. Bildschirmfotos (Serien-Leiste mit Probe-Vorschau, Fenster mit Quelle, Größe und Format,
+    Stapel-Dialog, Einstellungen — je hell und dunkel) außerhalb des Repos.
+13. **Mockup 28 nachgezogen** (nicht neu abgenommen): Ansichten 3 (Probe-Vorschau mit Zuständen „rechnet“ und „geht nicht“), 5 (Quelle,
+    Ausgabe, Größe, Lücken, Hugin; die Stufe-1-Abweichung „keine Wahl JPEG/RAW“ aus Nachtrag 0.5.47 Nr. 12 fällt weg), 11 (Quelle RAW,
+    Format und Bit), 12 (aus RAW, Format, Größe), 14 (Quelle und Format mit Bit), 15 (Vorauswahl, Raw-Bilderweiterung, Hugin „kommt später“;
+    die Zeilen „Größe Kugel 360° 16K“ der Standard-Arten entfallen — Abnahme Nr. 11).
+14. **Tests:** `MergeStage3UiTests` (Quelle mit Wechsel und neuer Sitzung, gesperrte Wahl mit Gründen, Größen mit Grund und gemerkter Wahl,
+    TIFF und Fertig-Ansicht, LaMa, „Neu berechnen…“, Fenster hell/dunkel ohne Binding-Fehler, Einstellungen, Texte), `SeriesStage3UiTests`
+    (Probe-Vorschau auf Abruf und über `Changed`, Zwischenspeicher, Stapel-Dialog, intelligentes Album, Ergebnis als Titelkachel,
+    Lightbox-Rechtsklick), `GallerySeriesQueryTests` (Titelkachel = Ergebnis im Ordner, Zuordnung lösen, Serien-Filter im intelligenten
+    Album); Imaging: Stapel-Plan „aus RAW“ und TIFF aus dem Stapel (`MergeDngServiceTests`), gelöstes Ergebnis beim neuen Erkennen nicht
+    wieder zugeordnet (`SeriesIndexServiceTests`).
+15. **Selbst-Review** (`code-review` medium im Worktree): acht Befunde, alle behoben — wichtig: ein gemerktes „16K“ über einem kleineren
+    Panorama wählte still 8K (jetzt „Voll“, Nr. 2), und der Grabstein „extern-abgelehnt“ sperrte das gelöste Foto aus jeder Serie (jetzt nur
+    aus der Ergebnis-Suche, Nr. 9); dazu gemischte RAW-Quellen in der Lightbox-Info (Nr. 8), ChangedAtUtc im Schlüssel der Probe-Vorschau
+    (Nr. 6), eine gescheiterte Wahl der Quelle wurde trotzdem gemerkt (Nr. 1), „aus RAW“ im Stapel nach dem Leseweg und die Zeitschätzung nur
+    für RAW-Fotos (Nr. 7), die Einstellungsseite überschrieb vom Fenster Gemerktes (Nr. 5).
+16. **Offen:** Hugin (Teil C); Abnahme von Stufe 3 bei Herbert (48 Kugel-Sätze im Stapel, Vergleich mit Photoshop, Farbe der eigenen
+    Entwicklung — Nachtrag 0.5.56 Nr. 18); die Quelle je Stapel-Lauf ist nur über die Einstellungen wählbar; LaMa weiter nur mit Ersatz-Motor
+    geprüft; bekannter Wettlauf im Rauchtest „Ordner in den Papierkorb → Rückgängig“ (`UNIQUE constraint failed: Thumbnails`) unverändert
+    (nicht Teil dieses Baus).

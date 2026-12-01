@@ -13,13 +13,18 @@ namespace Lumora.Merge;
 /// Einstellungen › Zusammenfügen (ADR-0078 Punkt 17, Mockup 28 Ansicht 15) — Stufe 1: „Farbe kräftiger“, Vorauswahl der Kugel
 /// (Horizontstreifen | 2 : 1), Ablage (neben dem ersten Einzelbild | Unterordner; Drohnen-Ordner eine Ebene höher), Namenszusatz,
 /// JPEG-Qualität, Übernahme von Tags und Sternen/Favorit, Größe/Speichergrenze (Anzeige) und der Rechen-Prozess (OpenCV).
-/// Serien erkennen kommt mit Stufe 2. Änderungen werden sofort gespeichert (Settings-Tabelle des Katalogs, <c>merge.*</c>).
+/// Serien erkennen kam mit Stufe 2; Stufe 3 Teil B: Vorauswahl für Quelle (Automatisch / JPEG / RAW), Format (JPEG / TIFF 16 bit) und Größe
+/// (Voll / 16K / 8K) und der Zustand der Raw-Bilderweiterung. Änderungen werden sofort gespeichert (Settings-Tabelle des Katalogs,
+/// <c>merge.*</c>) — alle Schlüssel, auch die vom Fenster gemerkten.
 /// </summary>
 public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposable
 {
     private readonly IMergeService _service;
     private readonly ILogger _logger;
     private bool _loading = true;
+
+    /// <summary>Stand beim Laden: was das Fenster seitdem gemerkt hat (Quelle, Format, Größe, Farbe, Kugel), überschreibt die Seite nur, wenn sie es selbst änderte.</summary>
+    private MergeSettings _loaded = MergeSettings.Default;
     private CancellationTokenSource? _saveCts;
 
     /// <summary>Ein Speichervorgang zur Zeit, in der Reihenfolge der Änderungen (der letzte Stand gewinnt).</summary>
@@ -83,6 +88,100 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
 
     [ObservableProperty] private bool _copyRating = true;
 
+    // ---- Stufe 3 Teil B: Vorauswahl Quelle, Format, Größe ----------------------------------------------------------------
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SourceAuto), nameof(SourceJpeg), nameof(SourceRaw))]
+    private MergeSourceChoice _source = MergeSourceChoice.Auto;
+
+    public bool SourceAuto
+    {
+        get => Source == MergeSourceChoice.Auto;
+        set => SetIf(value, () => Source = MergeSourceChoice.Auto);
+    }
+
+    public bool SourceJpeg
+    {
+        get => Source == MergeSourceChoice.Jpeg;
+        set => SetIf(value, () => Source = MergeSourceChoice.Jpeg);
+    }
+
+    public bool SourceRaw
+    {
+        get => Source == MergeSourceChoice.Raw;
+        set => SetIf(value, () => Source = MergeSourceChoice.Raw);
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FormatJpeg), nameof(FormatTiff))]
+    private MergeOutputFormat _format = MergeOutputFormat.Jpeg;
+
+    public bool FormatJpeg
+    {
+        get => Format == MergeOutputFormat.Jpeg;
+        set => SetIf(value, () => Format = MergeOutputFormat.Jpeg);
+    }
+
+    public bool FormatTiff
+    {
+        get => Format == MergeOutputFormat.Tiff16;
+        set => SetIf(value, () => Format = MergeOutputFormat.Tiff16);
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SizeFull), nameof(SizeK16), nameof(SizeK8))]
+    private MergeSize _size = MergeSize.Full;
+
+    public bool SizeFull
+    {
+        get => Size == MergeSize.Full;
+        set => SetIf(value, () => Size = MergeSize.Full);
+    }
+
+    public bool SizeK16
+    {
+        get => Size == MergeSize.K16;
+        set => SetIf(value, () => Size = MergeSize.K16);
+    }
+
+    public bool SizeK8
+    {
+        get => Size == MergeSize.K8;
+        set => SetIf(value, () => Size = MergeSize.K8);
+    }
+
+    public string SourceAutoHint => MergeTexts.SourceChoiceHint(MergeSourceChoice.Auto);
+
+    public string SourceJpegHint => MergeTexts.SourceChoiceHint(MergeSourceChoice.Jpeg);
+
+    public string SourceRawHint => MergeTexts.SourceChoiceHint(MergeSourceChoice.Raw);
+
+    public string JpegHint => MergeTexts.FormatHint(MergeOutputFormat.Jpeg);
+
+    public string TiffHint => MergeTexts.FormatHint(MergeOutputFormat.Tiff16);
+
+    public string SizeFullHint => MergeTexts.SizeHint(MergeSize.Full);
+
+    public string SizeK16Hint => MergeTexts.SizeHint(MergeSize.K16);
+
+    public string SizeK8Hint => MergeTexts.SizeHint(MergeSize.K8);
+
+    /// <summary>Raw-Bilderweiterung (Microsoft Store): „vorhanden“, „fehlt“ bzw. „wird geprüft…“.</summary>
+    [ObservableProperty] private string _rawCodecState = "wird geprüft…";
+
+    [ObservableProperty] private string _rawCodecDetail = "für andere Rohformate und DNG, die Lumora nicht selbst entwickelt";
+
+    /// <summary>true = vorhanden, false = fehlt, null = unbekannt.</summary>
+    [ObservableProperty] private bool? _rawCodecFound;
+
+    private static void SetIf(bool value, Action set)
+    {
+        if (value)
+        {
+            set();
+        }
+    }
+
     /// <summary>Beispiel „IMG_0001_panorama.jpg“ bzw. mit Unterordner.</summary>
     public string FileNameExample => (UseSubfolder ? MergeNaming.CleanFolderName(SubfolderName) + "\\" : string.Empty) + "IMG_0001" + MergeNaming.CleanSuffix(PanoramaSuffix) + ".jpg";
 
@@ -102,6 +201,7 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
         try
         {
             var s = await _service.LoadSettingsAsync().ConfigureAwait(true);
+            _loaded = s;
             ColorBoost = s.ColorBoost;
             SphereBand = s.SphereForm == MergeSphereForm.Band;
             UseSubfolder = s.Location == MergeSaveLocation.Subfolder;
@@ -111,6 +211,9 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
             JpegQuality = s.JpegQuality;
             CopyCommonTags = s.CopyCommonTags;
             CopyRating = s.CopyRating;
+            Source = s.Source;
+            Format = s.Format;
+            Size = s.Size;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -142,12 +245,27 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
             ToolReady = a.Available;
             ToolState = a.Available ? "geladen" : "fehlt";
             ToolDetail = a.Available ? $"OpenCV {a.OpenCvVersion ?? "?"} im eigenen Rechen-Prozess (stürzt er ab, läuft Lumora weiter)" : a.Reason ?? "nicht verfügbar";
+            ApplyRawCodec(a);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             ToolState = "fehlt";
             ToolDetail = ex.Message;
+            RawCodecState = "unbekannt";
         }
+    }
+
+    /// <summary>Zustand der Raw-Bilderweiterung aus der Prüfung des Rechen-Prozesses (Stufe 3).</summary>
+    internal void ApplyRawCodec(MergeAvailability a)
+    {
+        RawCodecFound = a.Available ? a.RawCodec : null;
+        (RawCodecState, RawCodecDetail) = RawCodecFound switch
+        {
+            true => ("vorhanden", "Version " + (string.IsNullOrWhiteSpace(a.RawCodecVersion) ? "unbekannt" : a.RawCodecVersion)
+                                  + " · liest andere Rohformate und DNG, die Lumora nicht selbst entwickelt (8 bit)"),
+            false => ("fehlt", "„Raw-Bilderweiterung“ aus dem Microsoft Store — ohne sie nimmt Lumora bei anderen Rohformaten die JPEG-Fassung; DNG der Drohne entwickelt Lumora selbst (16 bit)"),
+            _ => ("unbekannt", a.Available ? "der Rechen-Prozess meldet sie nicht" : "Rechen-Prozess nicht verfügbar"),
+        };
     }
 
     partial void OnColorBoostChanged(int value) => ScheduleSave(250);
@@ -167,6 +285,12 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
     partial void OnCopyCommonTagsChanged(bool value) => ScheduleSave(0);
 
     partial void OnCopyRatingChanged(bool value) => ScheduleSave(0);
+
+    partial void OnSourceChanged(MergeSourceChoice value) => ScheduleSave(0);
+
+    partial void OnFormatChanged(MergeOutputFormat value) => ScheduleSave(0);
+
+    partial void OnSizeChanged(MergeSize value) => ScheduleSave(0);
 
     private void ScheduleSave(int delayMs)
     {
@@ -201,8 +325,12 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
         await _saveGate.WaitAsync().ConfigureAwait(true);
         try
         {
-            await _service.SaveSettingsAsync(new MergeSettings(
-                SphereBand ? MergeSphereForm.Band : MergeSphereForm.Full,
+            // was das Fenster inzwischen gemerkt hat (nur diese Schlüssel), bleibt, solange die Seite es nicht selbst geändert hat
+            var stored = await _service.LoadSettingsAsync().ConfigureAwait(true);
+            var sphere = SphereBand ? MergeSphereForm.Band : MergeSphereForm.Full;
+            var boost = Math.Clamp(ColorBoost, MergeLimits.ColorBoostOff, MergeLimits.ColorBoostMax);
+            var saved = new MergeSettings(
+                sphere == _loaded.SphereForm ? stored.SphereForm : sphere,
                 UseSubfolder ? MergeSaveLocation.Subfolder : MergeSaveLocation.NextToFirst,
                 SubfolderName,
                 PanoramaSuffix,
@@ -210,7 +338,13 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
                 CopyCommonTags,
                 CopyRating,
                 DroneFolderOneUp,
-                Math.Clamp(ColorBoost, MergeLimits.ColorBoostOff, MergeLimits.ColorBoostMax))).ConfigureAwait(true);
+                boost == _loaded.ColorBoost ? stored.ColorBoost : boost,
+                Source == _loaded.Source ? stored.Source : Source,
+                Format == _loaded.Format ? stored.Format : Format,
+                Size == _loaded.Size ? stored.Size : Size);
+            await _service.SaveSettingsAsync(saved).ConfigureAwait(true);
+            // Vergleichsstand = was die Seite zeigt (eine spätere Änderung auf der Seite ist eine Änderung gegenüber diesem Stand)
+            _loaded = saved with { SphereForm = sphere, ColorBoost = boost, Source = Source, Format = Format, Size = Size };
         }
         finally
         {

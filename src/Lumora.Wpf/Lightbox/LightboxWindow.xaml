@@ -318,6 +318,14 @@
                         AutomationProperties.Name="Neu berechnen" ToolTip="Öffnet „Zusammenfügen“ mit den Quellen und dem gespeicherten Rezept — speichert als weitere Datei">
                     <TextBlock Text="Neu berechnen…" FontSize="12" TextDecorations="Underline" Foreground="{DynamicResource LightboxTextBrush}" />
                 </Button>
+                <!-- Stufe 3 Teil B: falsch zugeordnetes eigenes Ergebnis lösen (Nachtrag 0.5.53 Nr. 11) -->
+                <TextBlock Text=" · " FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource LightboxTextSecondaryBrush}"
+                           Visibility="{Binding CanDetachMerge, Converter={StaticResource BoolToVis}}" />
+                <Button Style="{StaticResource LightboxOverlayButton}" Padding="6,2" MinWidth="0" Command="{Binding DetachMergeCommand}"
+                        Visibility="{Binding CanDetachMerge, Converter={StaticResource BoolToVis}}" AutomationProperties.AutomationId="LightboxMergeDetach"
+                        AutomationProperties.Name="Zuordnung lösen" ToolTip="Dieses Bild gehört nicht zur Serie — wieder ein gewöhnliches Foto; die Erkennung ordnet es nicht wieder zu">
+                    <TextBlock Text="Zuordnung lösen" FontSize="12" TextDecorations="Underline" Foreground="{DynamicResource LightboxTextBrush}" />
+                </Button>
             </StackPanel>
         </Border>
 

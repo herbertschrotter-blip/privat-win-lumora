@@ -300,7 +300,7 @@ public sealed class SeriesProbePreviewService : ISeriesProbePreviewService, IDis
     {
         await using var ctx = _factory.Create();
         var series = await ctx.PhotoSeries.AsNoTracking().Where(s => s.Id == seriesId)
-            .Select(s => new { s.Id, s.LibraryId, s.SuggestedProjection, s.Signature, s.ItemCount, s.ChangedAtUtc })
+            .Select(s => new { s.Id, s.LibraryId, s.SuggestedProjection, s.Signature, s.ItemCount })
             .FirstOrDefaultAsync(ct).ConfigureAwait(false);
         if (series is null)
         {
@@ -327,7 +327,8 @@ public sealed class SeriesProbePreviewService : ISeriesProbePreviewService, IDis
             return new SeriesItem(i.FileId, thumbOf.GetValueOrDefault(i.FileId), d?.FocalLength35, d?.GimbalYaw, d?.GimbalPitch, d?.GimbalRoll);
         }).ToList();
         // Schlüssel: alles, was das Bild ändert — Signatur, Zahl, Fotos, Aufnahmeart, Änderungszeit, vorhandene Vorschaubilder
-        var key = string.Join('|', series.Signature, series.ItemCount, series.SuggestedProjection, series.ChangedAtUtc.Ticks,
+        // ohne ChangedAtUtc (Teil B): „gesehen“, „Keine Serie“ und „wieder“ ändern das Bild nicht — sonst rechnete jedes erste Öffnen doppelt
+        var key = string.Join('|', series.Signature, series.ItemCount, series.SuggestedProjection,
             string.Join(',', list.Select(x => x.FileId + (x.Thumbnail is null ? "-" : "+"))));
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..16].ToLowerInvariant();
         return new SeriesInfo(series.Id, series.LibraryId, series.SuggestedProjection, hash, list);

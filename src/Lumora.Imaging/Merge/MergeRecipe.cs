@@ -18,6 +18,9 @@ public sealed record MergeRecipeSource(int FileId, int Position);
 /// auszurichten. Enthält keine Pfade. <see cref="ColorBoost"/>: Farbverstärkung in Prozent (0 = aus, 100 = Standard, bis 150;
 /// fehlt das Feld in einem älteren Rezept, gilt 100). Stufe 3: <see cref="Development"/> (gemeinsame Entwicklung der DNG-Quellen —
 /// „Neu berechnen…“ liefert dieselbe Farbe), <see cref="Format"/> und <see cref="Size"/>; ältere Rezepte ohne diese Felder: JPEG, voll.
+/// Stufe 3 Teil B: <see cref="RawSources"/> (als RAW gelesene Quellen, davon <see cref="DngSources"/> mit eigener 16-bit-Entwicklung) und
+/// <see cref="Bits"/> (Genauigkeit der Rechenkette) für die
+/// Lightbox-Info „Quelle“ und „Format“; fehlen sie (ältere Rezepte), gilt JPEG bzw. 16 bit nur mit <see cref="Development"/>.
 /// </summary>
 public sealed record MergeRecipe(
     int Version,
@@ -32,7 +35,10 @@ public sealed record MergeRecipe(
     int ColorBoost = MergeLimits.ColorBoostDefault,
     RawDevelopSpec? Development = null,
     MergeOutputFormat Format = MergeOutputFormat.Jpeg,
-    MergeSize Size = MergeSize.Full)
+    MergeSize Size = MergeSize.Full,
+    int RawSources = 0,
+    int Bits = 0,
+    int DngSources = 0)
 {
     public const int CurrentVersion = 1;
 

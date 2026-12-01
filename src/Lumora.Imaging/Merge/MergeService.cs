@@ -174,6 +174,24 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
     public Task RememberChoicesAsync(MergeSourceChoice? source, MergeOutputFormat? format, MergeSize? size, CancellationToken ct = default)
         => _settings.RememberChoicesAsync(source, format, size, ct);
 
+    public async Task<bool> IsInpaintModelReadyAsync(CancellationToken ct = default)
+    {
+        if (_inpainter is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return await _inpainter.IsAvailableAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+        {
+            _logger.LogDebug("Zusammenfügen: LaMa-Modell nicht prüfbar ({Error})", ex.GetType().Name);
+            return false;
+        }
+    }
+
     public IMergePreviewSession OpenPreviewSession(MergeRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);

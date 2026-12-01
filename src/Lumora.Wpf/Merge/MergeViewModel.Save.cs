@@ -72,7 +72,8 @@ public sealed partial class MergeViewModel
         SaveTitle = string.Create(De, $"{MergeTexts.Method(MergeMethod.Panorama)} zusammenfügen · {count:N0} Fotos");
         SaveSubtitle = MergeTexts.Projection(preview.Projection)
                        + (preview.Projection == PanoramaProjection.Spherical360 ? " · " + MergeTexts.SphereForm(preview.SphereForm) : string.Empty)
-                       + " · " + (Sizes.FirstOrDefault(s => s.IsSelected)?.Title ?? "Volle Auflösung") + " · mit Vorrang (Hintergrund wartet)";
+                       + " · " + (Sizes.FirstOrDefault(s => s.IsSelected)?.Title ?? "Volle Auflösung") + " · " + MergeTexts.Format(Format)
+                       + (ResolvedRaw ? " aus RAW" : string.Empty) + " · mit Vorrang (Hintergrund wartet)";
         Steps.Clear();
         foreach (var step in SaveSteps)
         {
@@ -90,7 +91,7 @@ public sealed partial class MergeViewModel
         try
         {
             // nie den Lebenszyklus-Abbruch weitergeben: Schließen des Fensters bricht ein Speichern nicht ab
-            result = await session.SaveAsync(new MergeSaveOptions(CurrentOptions, CopyTags, CopyRating, HasAlbum && AlsoAlbum ? _start.AlbumId : null), CancellationToken.None).ConfigureAwait(true);
+            result = await session.SaveAsync(SaveOptionsNow(), CancellationToken.None).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
@@ -164,6 +165,8 @@ public sealed partial class MergeViewModel
         DoneRows.Add(new MergeInfoRow("Datei", name));
         DoneRows.Add(new MergeInfoRow("Größe", string.Create(De, $"{result.Width:N0} × {result.Height:N0} · {MergeTexts.Megapixels(result.Width, result.Height)}")
                                                 + (result.Scale < 0.999 ? string.Create(De, $" ({Math.Round(result.Scale * 100):0} %)") : string.Empty)));
+        DoneRows.Add(new MergeInfoRow("Format", DoneFormatText(result)));
+        DoneRows.Add(new MergeInfoRow("Quelle", DoneSourceText(result)));
         DoneRows.Add(new MergeInfoRow("Aufnahmeart", MergeTexts.Projection(preview.Projection)
                                                       + (preview.Projection == PanoramaProjection.Spherical360 ? " · " + MergeTexts.SphereForm(preview.SphereForm) : string.Empty)));
         DoneRows.Add(new MergeInfoRow("Aufnahme", "Zeit und Kamera vom ersten Bild mit Angabe, Ort samt Höhe vom ersten mit Ort"));

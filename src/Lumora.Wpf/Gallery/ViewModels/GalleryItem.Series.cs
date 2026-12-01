@@ -53,6 +53,13 @@ public sealed partial class GalleryItem
     /// <summary>Serie samt Rahmenregel setzen (<paramref name="showDismissed"/> = „Verworfene Serien zeigen“).</summary>
     internal void ApplySeries(SeriesMark? mark, bool showDismissed, bool oneTilePerSeries)
     {
+        // Ergebnis einer Serie (Stufe 3 Teil B): nur als Titelkachel bei „eine Kachel je Serie“ mit Rahmen und Marke — sonst trägt es nur
+        // seine Ergebnis-Marke „Panorama · aus n Fotos“ (es ist kein Foto der Serie)
+        if (mark is { IsResult: true } && !(oneTilePerSeries && mark.IsCover))
+        {
+            mark = null;
+        }
+
         SeriesMark = mark;
         SeriesFrame = IsSeriesExcluded ? SeriesFrameKind.None : SeriesUi.SeriesFrame.For(mark, showDismissed);
         IsSeriesTile = oneTilePerSeries && mark is { IsCover: true };

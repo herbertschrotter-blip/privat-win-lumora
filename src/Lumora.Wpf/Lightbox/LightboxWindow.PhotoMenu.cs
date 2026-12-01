@@ -88,6 +88,12 @@ public partial class LightboxWindow
             Enhance = item.IsImage && _viewModel.HasEnhance ? () => _ = _viewModel.ShowEnhanceAsync() : null, // ADR-0071
             Merge = _viewModel.HasMerge ? () => _ = _viewModel.StartMergeAsync() : null, // ADR-0078: Zeit-Nachbarn im Fenster
             MergeBlockedReason = _viewModel.HasMerge ? _viewModel.MergeBlockReason(item, target.IsMissing) : null,
+            // Serien wie in Galerie und Liste (Stufe 3 Teil B, Rest aus Stufe 2): zusammenfügen, zeigen, Keine Serie / wieder
+            Series = item.IsImage ? _viewModel.SeriesMark : null,
+            MergeSeries = _viewModel.SeriesMark is { IsResult: false } ? () => _ = _viewModel.MergeSeriesAsync() : null,
+            ShowSeries = _viewModel.SeriesMark is not null ? () => _ = _viewModel.ShowSeriesAsync() : null,
+            DismissSeries = _viewModel.SeriesMark is not null ? () => _ = _viewModel.SetSeriesDismissedAsync(true) : null,
+            RestoreSeries = _viewModel.SeriesMark is not null ? () => _ = _viewModel.SetSeriesDismissedAsync(false) : null,
             Recycle = () => _ = _viewModel.DeleteCurrentCommand.ExecuteAsync(null),
             ExternalCandidates = () => [Candidate(item)],
             CopyInitialDirectory = System.IO.Path.GetDirectoryName(item.Path),

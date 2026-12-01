@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using CommunityToolkit.Mvvm.Messaging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -157,7 +158,80 @@ public sealed class MergeGalleryActions : IMergeResultActions
         var recipe = MergeRecipe.FromJson(info.RecipeJson);
         var sources = info.Sources.Where(s => !s.Missing).OrderBy(s => s.Position).Select(s => s.FileId).ToList();
         var options = recipe?.Options is { } o ? o with { ColorBoost = recipe.ColorBoost, SphereForm = recipe.SphereForm } : null;
-        await StartAsync(new MergeStart(sources, albumId, albumName, options, info.SeriesId, resultFileId), owner).ConfigureAwait(true);
+        await StartAsync(new MergeStart(sources, albumId, albumName, options, info.SeriesId, resultFileId, recipe?.Format, recipe?.Size), owner).ConfigureAwait(true);
+    }
+
+    // ------------------------------------------------------------------ Serien aus der Lightbox (Stufe 3 Teil B, Rest aus Stufe 2)
+
+    private Lumora.Imaging.Series.ISeriesService? SeriesService => _services.GetService<Lumora.Imaging.Series.ISeriesService>();
+
+    public bool HasSeries => SeriesService is not null;
+
+    /// <summary>Serie einer Datei (Rahmen-Marke wie in der Galerie), null ohne Serie bzw. ohne Serien-Dienst.</summary>
+    public async Task<Lumora.Imaging.Series.SeriesMark?> SeriesMarkAsync(int fileId, CancellationToken ct = default)
+    {
+        if (SeriesService is not { } series)
+        {
+            return null;
+        }
+
+        var marks = await series.GetMarksAsync([fileId], ct).ConfigureAwait(true);
+        return marks.GetValueOrDefault(fileId);
+    }
+
+    /// <summary>„Serie mit n Fotos zusammenfügen…“: Ein-Klick wie in der Galerie (Verfahren und Aufnahmeart aus dem Vorschlag).</summary>
+    public async Task MergeSeriesAsync(int seriesId, int? albumId, string? albumName, Window? owner)
+    {
+        if (SeriesService is not { } series)
+        {
+            return;
+        }
+
+        var request = await series.CreateMergeRequestAsync(seriesId).ConfigureAwait(true);
+        if (request is null)
+        {
+            return;
+        }
+
+        await StartAsync(new MergeStart(request.FileIds, albumId, albumName, request.Options, request.SeriesId), owner).ConfigureAwait(true);
+    }
+
+    /// <summary>„Serie zeigen“ aus der Lightbox: Galerie mit Bedingung „Serie: …“ und Serien-Leiste.</summary>
+    public async Task ShowSeriesInGalleryAsync(int seriesId)
+    {
+        var gallery = _services.GetService<Gallery.ViewModels.GalleryViewModel>();
+        if (gallery?.Series is not { } view)
+        {
+            return;
+        }
+
+        _services.GetService<INavigationService>()?.NavigateTo(NavigationTags.Gallery);
+        await view.OpenSeriesAsync(seriesId).ConfigureAwait(true);
+        Application.Current?.MainWindow?.Activate();
+    }
+
+    public Task DismissSeriesAsync(int seriesId) => SeriesService?.DismissAsync(seriesId) ?? Task.CompletedTask;
+
+    public Task RestoreSeriesAsync(int seriesId) => SeriesService?.RestoreAsync(seriesId) ?? Task.CompletedTask;
+
+    /// <summary>
+    /// Falsch zugeordnete eigene Ergebnis-Datei lösen (Nachtrag 0.5.53 Nr. 11): das breite Bild ist wieder ein gewöhnliches Foto, die Serie
+    /// wieder offen; die Erkennung ordnet es nie wieder zu.
+    /// </summary>
+    public async Task<bool> DetachExternalAsync(int resultFileId)
+    {
+        if (SeriesService is not { } series)
+        {
+            return false;
+        }
+
+        var done = await series.DetachExternalResultAsync(resultFileId).ConfigureAwait(true);
+        if (done)
+        {
+            (_services.GetService<IMessenger>() ?? WeakReferenceMessenger.Default).Send(new Lumora.Services.Messaging.MergeResultDetachedMessage(resultFileId));
+        }
+
+        return done;
     }
 
     public async Task ShowInGalleryAsync(int resultFileId, string name)

@@ -244,9 +244,11 @@ public sealed partial class GalleryPageSource
 
         var media = Enum.TryParse<GalleryMediaKind>(filter.Media, out var m) ? m : GalleryMediaKind.All;
         var location = Enum.TryParse<GalleryLocation>(filter.Location, out var l) ? l : GalleryLocation.Anywhere;
+        var ignored = 0;
         var state = new GalleryFilterState(media, filter.FavoritesOnly, location, Math.Clamp(filter.MinRating, 0, GalleryFilterState.MaxRating))
         {
             Place = filter.Place is { } p ? new GalleryPlaceFilter(p.PlaceIds, p.IncludeWithoutLocation, p.IncludeWithoutPlaceName, p.Label) : null,
+            Series = Lumora.Gallery.ViewModels.GalleryViewModel.SeriesFilterOf(filter.Series, ref ignored), // Stufe 3 Teil B: Arten und Zustand
         };
 
         var tagMode = Enum.TryParse<GalleryTagMode>(filter.TagMode, out var tm) ? tm : GalleryTagMode.Any;

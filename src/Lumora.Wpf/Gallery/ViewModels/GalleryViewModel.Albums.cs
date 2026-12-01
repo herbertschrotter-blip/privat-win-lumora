@@ -319,6 +319,7 @@ public sealed partial class GalleryViewModel
             FilterState = new GalleryFilterState(media, filter.FavoritesOnly, location, filter.MinRating)
             {
                 Place = filter.Place is { } p ? new GalleryPlaceFilter(p.PlaceIds, p.IncludeWithoutLocation, p.IncludeWithoutPlaceName, p.Label) : null,
+                Series = SeriesFilterOf(filter.Series, ref missing), // Stufe 3 Teil B
             };
             SearchTerm = string.IsNullOrWhiteSpace(filter.SearchTerm) ? null : filter.SearchTerm.Trim();
 
@@ -437,7 +438,42 @@ public sealed partial class GalleryViewModel
             FolderPath = folderPath,
             IncludeSubfolders = folderPath is null ? null : IncludeSubfolders,
             AlbumName = SelectedAlbumName,
+            Series = SmartSeriesOf(SeriesFilter), // Stufe 3 Teil B: Arten und Zustand, nie eine einzelne geöffnete Serie
         };
+    }
+
+    /// <summary>Filter „Serien“ als speicherbarer Teil (Arten über ihren Namen); eine geöffnete Serie wird nicht gespeichert.</summary>
+    internal static SmartAlbumSeries? SmartSeriesOf(GallerySeriesFilter? filter)
+        => filter is null || filter.IsOpenSeries ? null
+            : new SmartAlbumSeries(filter.Kinds?.Select(k => k.ToString()).ToList(), filter.State.ToString(), filter.OneTilePerSeries);
+
+    /// <summary>Gespeicherter Serien-Teil als Galerie-Filter; unbekannte Arten fallen weg (Zahl in <paramref name="missing"/>).</summary>
+    internal static GallerySeriesFilter? SeriesFilterOf(SmartAlbumSeries? series, ref int missing)
+    {
+        if (series is null)
+        {
+            return null;
+        }
+
+        List<Lumora.Domain.Enums.SeriesKind>? kinds = null;
+        if (series.Kinds is { } names)
+        {
+            kinds = [];
+            foreach (var name in names)
+            {
+                if (Enum.TryParse<Lumora.Domain.Enums.SeriesKind>(name, out var kind))
+                {
+                    kinds.Add(kind);
+                }
+                else
+                {
+                    missing++;
+                }
+            }
+        }
+
+        var state = Enum.TryParse<Lumora.Imaging.Series.SeriesStateFilter>(series.State, out var parsed) ? parsed : Lumora.Imaging.Series.SeriesStateFilter.Open;
+        return new GallerySeriesFilter(kinds, state, series.OneTilePerSeries);
     }
 
     /// <summary>„Als intelligentes Album speichern…“ (Kopfzeile): Name abfragen, bei gleichem Namen Rückfrage „ersetzen“.</summary>

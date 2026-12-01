@@ -14,7 +14,8 @@
         Serien-Leiste über einer geöffneten Serie (ADR-0078 Punkt 9, Mockup 28 Ansicht 3, Abnahme Nr. 14; Teil B 0.5.53): Art (Rahmen-
         Muster), Titel, Zeitspanne, Kamera, Sicherheit, Gründe als Chips, Ein-Klick mit Pfeil (übrige Aufnahmearten, alle Verfahren im
         Fenster), Alle auswählen, Serie anpassen (Haken = Auswahl: herausnehmen / wieder aufnehmen), Keine Serie bzw. wieder als Serie.
-        Fotos nur in OneDrive: Hinweis, nie ein Download (ADR-0078 Punkt 14, Ansicht 16). DataContext = GallerySeriesViewModel.
+        Fotos nur in OneDrive: Hinweis, nie ein Download (ADR-0078 Punkt 14, Ansicht 16). Stufe 3 Teil B: Probe-Vorschau rechts (Mini-Panorama
+        aus den Vorschaubildern, rechnet / bereit / geht nicht + Grund, ohne Vorrang). DataContext = GallerySeriesViewModel.
     -->
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
@@ -28,6 +29,7 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <!-- Art: Symbol im Rahmen-Muster der Art -->
                 <Grid Width="40" Height="40" Margin="0,0,14,0" VerticalAlignment="Top">
@@ -36,8 +38,32 @@
                     <ui:SymbolIcon Symbol="{Binding Symbol}" FontSize="18" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                 </Grid>
                 <!-- Schließen oben rechts -->
-                <ui:Button Grid.Column="2" VerticalAlignment="Top" Padding="6" Appearance="Transparent" Icon="{ui:SymbolIcon Dismiss24}" Command="{Binding CloseSeriesCommand}"
+                <ui:Button Grid.Column="3" VerticalAlignment="Top" Padding="6" Appearance="Transparent" Icon="{ui:SymbolIcon Dismiss24}" Command="{Binding CloseSeriesCommand}"
                            ToolTip="Serie schließen — zurück zur Galerie bzw. zum Filter „Serien“" AutomationProperties.Name="Serie schließen" />
+                <!-- Probe-Vorschau (Stufe 3 Teil B): Mini-Panorama aus den Vorschaubildern, nur auf Abruf, ohne Vorrang -->
+                <Border Grid.Column="2" Width="280" Margin="12,0,6,0" VerticalAlignment="Top" CornerRadius="6" Background="#141414" ClipToBounds="True"
+                        Visibility="{Binding ShowsProbe, Converter={StaticResource BoolToVis}}" AutomationProperties.AutomationId="GallerySeriesProbe"
+                        AutomationProperties.Name="{Binding ProbeText}" ToolTip="{Binding ProbeText}">
+                    <Grid MinHeight="96">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Image Source="{Binding ProbeImage}" Stretch="Uniform" MaxHeight="120" Margin="4,4,4,0"
+                               Visibility="{Binding IsProbeReady, Converter={StaticResource BoolToVis}}" />
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="10,8"
+                                    Visibility="{Binding IsProbeRunning, Converter={StaticResource BoolToVis}}">
+                            <ui:ProgressRing IsIndeterminate="True" Width="22" Height="22" />
+                        </StackPanel>
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="10,8"
+                                    Visibility="{Binding CanRetryProbe, Converter={StaticResource BoolToVis}}">
+                            <ui:Button Content="Probe-Vorschau rechnen" Padding="8,3" FontSize="11" Command="{Binding RetryProbeCommand}"
+                                       AutomationProperties.AutomationId="GallerySeriesProbeRetry" AutomationProperties.Name="Probe-Vorschau rechnen" />
+                        </StackPanel>
+                        <TextBlock Grid.Row="1" Text="{Binding ProbeText}" FontSize="10" Foreground="#C8C8C8" TextWrapping="Wrap" Margin="8,4,8,6"
+                                   AutomationProperties.AutomationId="GallerySeriesProbeText" />
+                    </Grid>
+                </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                                AutomationProperties.AutomationId="GallerySeriesBarTitle" />

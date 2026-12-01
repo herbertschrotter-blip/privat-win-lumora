@@ -268,6 +268,28 @@ internal sealed partial class SmokeScenario
     /// </summary>
     private static string[] WriteOverlappingViews(string dir, int count)
     {
+        var views = RenderOverlappingViews(count);
+        var paths = new string[count];
+        var time = DateTime.UtcNow.AddHours(-1);
+        for (var i = 0; i < count; i++)
+        {
+            var encoder = new JpegBitmapEncoder { QualityLevel = 92 };
+            encoder.Frames.Add(BitmapFrame.Create(views[i]));
+            paths[i] = Path.Combine(dir, $"zusammen-{i + 1}.jpg");
+            using (var stream = File.Create(paths[i]))
+            {
+                encoder.Save(stream);
+            }
+
+            File.SetLastWriteTimeUtc(paths[i], time.AddSeconds(i * 3));
+        }
+
+        return paths;
+    }
+
+    /// <summary>Die gezeichnete Szene als überlappende Ausschnitte (≈ 42 %), gemeinsam für JPEG- und DNG-Schritt (Stufe 3 Teil B).</summary>
+    internal static BitmapSource[] RenderOverlappingViews(int count)
+    {
         const int w = 1200, h = 860, step = 700;
         var width = w + (count - 1) * step;
         var visual = new DrawingVisual();
@@ -303,22 +325,14 @@ internal sealed partial class SmokeScenario
         var scene = new RenderTargetBitmap(width, h, 96, 96, PixelFormats.Pbgra32);
         scene.Render(visual);
         scene.Freeze();
-        var paths = new string[count];
-        var time = DateTime.UtcNow.AddHours(-1);
+        var views = new BitmapSource[count];
         for (var i = 0; i < count; i++)
         {
             var crop = new CroppedBitmap(scene, new Int32Rect(i * step, 0, w, h));
-            var encoder = new JpegBitmapEncoder { QualityLevel = 92 };
-            encoder.Frames.Add(BitmapFrame.Create(crop));
-            paths[i] = Path.Combine(dir, $"zusammen-{i + 1}.jpg");
-            using (var stream = File.Create(paths[i]))
-            {
-                encoder.Save(stream);
-            }
-
-            File.SetLastWriteTimeUtc(paths[i], time.AddSeconds(i * 3));
+            crop.Freeze();
+            views[i] = crop;
         }
 
-        return paths;
+        return views;
     }
 }

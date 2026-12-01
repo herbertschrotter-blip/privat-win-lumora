@@ -43,7 +43,7 @@ public sealed partial class GalleryViewModel
 
     public bool HasSeries => Series is not null;
 
-    private void InitSeries(ISeriesService? series, SeriesBatchStarter? batch)
+    private void InitSeries(ISeriesService? series, SeriesBatchStarter? batch, ISeriesProbePreviewService? probe = null)
     {
         _seriesService = series;
         _seriesBatch = batch;
@@ -55,7 +55,8 @@ public sealed partial class GalleryViewModel
         Series = new GallerySeriesViewModel(series, new SeriesHost(this),
             startMerge: _merge is null ? null : request => StartSeriesMergeAsync(request),
             startBatch: batch is null ? null : ids => batch.StartAsync(ids, OwnerWindowResolver?.Invoke() ?? Application.Current?.MainWindow),
-            logger: _logger);
+            logger: _logger,
+            probe: probe); // Stufe 3 Teil B: Probe-Vorschau in der Serien-Leiste
         Series.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(GallerySeriesViewModel.FilterCondition) or nameof(GallerySeriesViewModel.IsChipActive))

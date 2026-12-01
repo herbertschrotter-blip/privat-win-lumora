@@ -27,6 +27,12 @@ public sealed record MergedPhotoInfo(
     /// <summary><see cref="Tools"/> eines schon vorhandenen Ergebnisses, das die Serien-Erkennung zugeordnet hat (eigene Datei, kein Rezept).</summary>
     public const string ExternalTools = "extern";
 
+    /// <summary>
+    /// <see cref="Tools"/> eines gelösten, falsch zugeordneten eigenen Ergebnisses (Stufe 3 Teil B, Nachtrag 0.5.53 Nr. 11): bleibt als Grabstein
+    /// ohne Serie und Quellen stehen, damit die Erkennung die Datei nicht wieder zuordnet; gilt nirgends als Ergebnis (keine Marke, keine Info).
+    /// </summary>
+    public const string RejectedExternalTools = "extern-abgelehnt";
+
     /// <summary>Quellen, die nicht mehr in der Bibliothek sind (entfernt oder „fehlt“).</summary>
     public int MissingSources => Math.Max(0, SourceCount - Sources.Count(s => !s.Missing));
 
@@ -73,7 +79,7 @@ public sealed class MergedPhotoStore(ILibraryContextFactory factory) : IMergedPh
                 cmd.CommandText = $"""
                     SELECT m.FileId, m.Method, m.Projection, m.SourceCount,
                            (SELECT COUNT(*) FROM MergedPhotoSources s JOIN Files f ON f.Id = s.SourceFileId WHERE s.ResultFileId = m.FileId AND f.Missing = 0)
-                    FROM MergedPhotos m WHERE m.FileId IN ({string.Join(',', chunk)});
+                    FROM MergedPhotos m WHERE m.FileId IN ({string.Join(',', chunk)}) AND m.Tools <> '{MergedPhotoInfo.RejectedExternalTools}';
                     """;
                 using var reader = cmd.ExecuteReader();
                 while (reader.Read())
@@ -116,8 +122,9 @@ public sealed class MergedPhotoStore(ILibraryContextFactory factory) : IMergedPh
         {
             using var connection = factory.OpenSqliteConnection();
             using var cmd = connection.CreateCommand();
-            cmd.CommandText = "SELECT Method, Projection, SourceCount, Tools, RecipeJson, CreatedAtUtc, BatchId, SeriesId FROM MergedPhotos WHERE FileId = $id;";
+            cmd.CommandText = "SELECT Method, Projection, SourceCount, Tools, RecipeJson, CreatedAtUtc, BatchId, SeriesId FROM MergedPhotos WHERE FileId = $id AND Tools <> $rejected;";
             cmd.Parameters.AddWithValue("$id", resultFileId);
+            cmd.Parameters.AddWithValue("$rejected", MergedPhotoInfo.RejectedExternalTools);
             MergeMethod method;
             PanoramaProjection? projection;
             int count, batch;

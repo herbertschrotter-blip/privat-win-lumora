@@ -51,6 +51,7 @@ public sealed partial class GallerySeriesViewModel : ObservableObject
     private static readonly System.Globalization.CultureInfo De = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
 
     private readonly ISeriesService _series;
+    private readonly ISeriesProbePreviewService? _probe;
     private readonly ISeriesGalleryHost _host;
     private readonly Func<MergeRequest, Task>? _startMerge;
     private readonly Func<IReadOnlyList<int>, Task>? _startBatch;
@@ -67,10 +68,17 @@ public sealed partial class GallerySeriesViewModel : ObservableObject
         ISeriesGalleryHost host,
         Func<MergeRequest, Task>? startMerge = null,
         Func<IReadOnlyList<int>, Task>? startBatch = null,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        ISeriesProbePreviewService? probe = null)
     {
         _series = series;
+        _probe = probe;
         _host = host;
+        if (probe is not null)
+        {
+            probe.Changed += OnProbeChanged; // rechnet / bereit / geht nicht — von beliebigen Threads
+        }
+
         _startMerge = startMerge;
         _startBatch = startBatch;
         _logger = logger ?? NullLogger.Instance;
@@ -516,6 +524,7 @@ public sealed partial class GallerySeriesViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(CanQuickMerge));
+        RequestProbe(summary);
     }
 
     /// <summary>Der Pfeil am Ein-Klick-Knopf: Vorschlag, die übrigen Aufnahmearten, „Alle Verfahren im Fenster…“.</summary>
@@ -562,6 +571,7 @@ public sealed partial class GallerySeriesViewModel : ObservableObject
         OpenSeries = null;
         Reasons.Clear();
         MethodChoices.Clear();
+        ResetProbe();
     }
 
     /// <summary>Ein-Klick: Fenster „Zusammenfügen“ mit Verfahren und Aufnahmeart aus dem Vorschlag, die Vorschau startet sofort.</summary>

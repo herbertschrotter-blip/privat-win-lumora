@@ -3,6 +3,45 @@
 Alle nennenswerten Änderungen an Lumora (bis 0.2.48 „PhotoViewer V3“). Format: `[Version] — Datum`, oberster Eintrag = aktuelle Version
 (Versionsquelle für das Commit-Profil in `CLAUDE.md`).
 
+## [0.5.57] — 2026-12-01
+
+### Wpf — Panorama Stufe 3 Teil B: Quelle, Größe, TIFF, Probe-Vorschau (ADR-0078 Nachtrag 0.5.57)
+- **Fenster „Zusammenfügen“:** Quelle **Automatisch / JPEG / RAW** mit dem erklärenden Satz der Analyse und ihren Hinweisen (Leseweg je
+  Quelle nach der Vorschau, Raw-Bilderweiterung 8 bit, nicht lesbares bzw. nicht selbst entwickelbares DNG mit Grund); ein Wechsel liest
+  andere Dateien — neue Analyse, die Haken bleiben je Foto, neue Vorschau-Sitzung. Ohne JPEG/RAW-Paare ist die Wahl ausgegraut. Ausgabe
+  **JPEG / TIFF 16 bit** (Dateiname `…_panorama.tif`), Größe **Voll / 16K / 8K** aus der Schätzung je Größe — nicht Machbares bzw. mit der
+  vollen Auflösung Gleiches ausgegraut mit Grund und Zahl, gewählt bleibt der Wunsch, sonst die größte machbare kleinere Stufe. **Lücken
+  mit LaMa füllen** nur mit geladenem Modell (sonst ausgegraut mit Verweis auf „Modelle & Daten“). „Mit Hugin rechnen“ steht auf „kommt
+  später“ (Teil C). Die gewählte Quelle, das Format und die Größe merkt das Fenster (nur diese Schlüssel). Die Fertig-Ansicht nennt
+  **Format, Bit und Quelle** („TIFF · 16 bit“, „RAW · 26 × DNG · eigene 16-bit-Entwicklung“); „Neu berechnen…“ übernimmt Format und Größe
+  aus dem Rezept. Alles mit Automation-Namen und per Tastatur bedienbar.
+- **Einstellungen › Zusammenfügen:** Vorauswahl für Quelle, Format und Größe; Zustand der **Raw-Bilderweiterung** (vorhanden mit Version,
+  fehlt mit Verweis auf den Microsoft Store). **Fehler behoben (seit 0.5.56):** Speichern der Einstellungsseite setzte `merge.source`,
+  `merge.format` und `merge.size` auf Automatisch/JPEG/Voll zurück; außerdem überschreibt die Seite nicht mehr, was das Fenster inzwischen
+  gemerkt hat (Quelle, Format, Größe, Farbe kräftiger, Kugel-Form), solange sie es nicht selbst ändert.
+- **Serien-Leiste mit Probe-Vorschau:** Mini-Panorama der gezeigten Panorama-Serie aus den Vorschaubildern — nur auf Abruf, ohne Vorrang,
+  nie aus den Originalen; Zustand rechnet / bereit / geht nicht samt Grund und „Probe-Vorschau rechnen“; die Leiste folgt den Meldungen des
+  Dienstes (ein verspätetes „rechnet“ überholt kein fertiges Bild). Versteckte Bibliothek: die Datei liegt im Container. Der Dienst rechnet
+  eine Probe-Vorschau nicht mehr neu, nur weil die Serie „gesehen“, verworfen oder wieder hergestellt wurde.
+- **Stapel-Dialog:** nennt, ob die Serien aus RAW gerechnet werden (gleiche Analyse wie im Fenster, nur Dateiköpfe lokaler DNG; auch unter
+  „JPEG“, wenn Fotos nur als RAW vorliegen), und bietet Format und Größe (Vorauswahl aus den Einstellungen; nur Umgestelltes geht in den
+  Auftrag); die Zeitschätzung rechnet die längere RAW-Entwicklung nur für deren Fotos. DNG-Serien laufen per Ein-Klick und Stapel.
+- **Lightbox-Info „Zusammengefügt“:** Quelle (RAW mit Zahl und Leseweg bzw. JPEG; gemischt beide) und Format mit Bit — dafür trägt das Rezept
+  die Zahl der RAW-Quellen, davon selbst entwickelte DNG, und die Genauigkeit der Rechenkette (ältere Rezepte: JPEG, 8 bit).
+- **Reste aus Stufe 2:** Serien im **Rechtsklick der Lightbox** (Serie mit n Fotos zusammenfügen…, Serie zeigen, Keine Serie / wieder);
+  **Titelkachel nach dem Zusammenfügen ist das Ergebnis**, wenn es im Ordner der Serie liegt; **Arten und Zustand im intelligenten Album**
+  speichern (eine einzelne Serie nicht); **falsch zugeordnete eigene Ergebnis-Datei lösen** („Zuordnung lösen“ in der Lightbox-Zeile —
+  bleibt als „extern-abgelehnt“ stehen, damit die Erkennung sie nicht wieder als Ergebnis zuordnet; als Foto zählt sie wieder ganz, die
+  Serie ist sofort wieder offen).
+- **Rauchtest:** neuer Schritt „Zusammenfügen aus RAW“ mit zur Laufzeit geschriebenen DNG (kleiner DNG-Schreiber im Rauchtest-Code) samt
+  JPEG-Geschwistern: Quelle Automatisch → RAW, Wechsel JPEG und zurück, TIFF 16 bit, Größen, Speichern, Katalog, Lightbox-Info, Rückgängig.
+  UI-Rundgang `LUMORA_UI_TOUR=stage3` für Bildschirmfotos an einer Katalog-Kopie (nie gespeichert).
+- Mockup 28 nachgezogen (Ansichten 3, 5, 11, 12, 14, 15; nicht neu abgenommen). ADR-0078: Korrektur der Tabelle „Abnahme Stufe 2“ (Zeile
+  „andere Bildzahl“, Soll 110) samt Erläuterung der Zählweise.
+- Tests: Fenster (Quelle, Wechsel, Größen, TIFF, LaMa, „Neu berechnen…“, hell/dunkel ohne Binding-Fehler), Einstellungen, Probe-Vorschau,
+  Stapel-Dialog, intelligentes Album, Titelkachel, Zuordnung lösen, Lightbox-Rechtsklick; Imaging: Stapel-Plan „aus RAW“ und TIFF aus dem
+  Stapel, gelöstes Ergebnis wird beim neuen Erkennen nicht wieder zugeordnet.
+
 ## [0.5.56] — 2026-11-27
 
 ### Imaging — Panorama Stufe 3 Teil A: DNG 16 bit, TIFF, Größe, Lückenfüllung (ADR-0078 Nachtrag 0.5.56)

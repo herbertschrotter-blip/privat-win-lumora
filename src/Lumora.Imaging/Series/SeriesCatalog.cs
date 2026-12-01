@@ -94,7 +94,7 @@ internal static class SeriesCatalog
             FROM Files f
             LEFT JOIN FileCaptureDetails c ON c.FileId = f.Id
             WHERE f.FolderId = $folder AND f.MediaType = 0 AND f.Missing = 0
-              AND NOT EXISTS (SELECT 1 FROM MergedPhotos m WHERE m.FileId = f.Id)
+              AND NOT EXISTS (SELECT 1 FROM MergedPhotos m WHERE m.FileId = f.Id AND m.Tools <> 'extern-abgelehnt')
               AND NOT EXISTS (SELECT 1 FROM PhotoVariants v WHERE v.FileId = f.Id)
             ORDER BY f.Id;
             """;

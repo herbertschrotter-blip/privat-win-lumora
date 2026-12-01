@@ -6,6 +6,40 @@ namespace Lumora.Services.Albums;
 /// <summary>Kategorie-Teil eines gespeicherten Filters: Werte über ihren Namen, „ohne Wert“.</summary>
 public sealed record SmartAlbumCategory(string Name, IReadOnlyList<string> Values, bool IncludeNone);
 
+/// <summary>
+/// Serien-Teil eines gespeicherten Filters (ADR-0078, Stufe 3 Teil B — Abnahme-Rest aus Stufe 2): Arten über ihren Namen
+/// (<c>SeriesKind</c>, „Panorama“ …; null = alle, leer = keine), Zustand („New“, „Open“, „All“, „Merged“, „Dismissed“) und „eine Kachel je
+/// Serie“. Eine einzelne Serie lässt sich nicht speichern (ADR-0078 Punkt 9) — ihre Id gilt nur bis zur nächsten Erkennung.
+/// </summary>
+public sealed record SmartAlbumSeries(IReadOnlyList<string>? Kinds, string State, bool OneTilePerSeries)
+{
+    /// <summary>„Serien: Panoramen, offen · eine Kachel je Serie“ (wie „Es gilt“ in der Galerie).</summary>
+    public string Describe()
+    {
+        var what = Kinds is null ? "alle Arten" : Kinds.Count == 0 ? "keine Art" : string.Join(", ", Kinds.Select(Plural));
+        var state = State switch
+        {
+            "New" => "neu",
+            "All" => "alle",
+            "Merged" => "zusammengefügt",
+            "Dismissed" => "verworfen",
+            _ => "offen",
+        };
+        return $"Serien: {what}, {state}" + (OneTilePerSeries ? " · eine Kachel je Serie" : string.Empty);
+    }
+
+    private static string Plural(string kind) => kind switch
+    {
+        nameof(Lumora.Domain.Enums.SeriesKind.Panorama) => "Panoramen",
+        nameof(Lumora.Domain.Enums.SeriesKind.ExposureBracket) => "Belichtungsreihen",
+        nameof(Lumora.Domain.Enums.SeriesKind.Burst) => "Serienbilder",
+        nameof(Lumora.Domain.Enums.SeriesKind.FocusBracket) => "Fokusreihen",
+        nameof(Lumora.Domain.Enums.SeriesKind.Interval) => "Intervalle",
+        nameof(Lumora.Domain.Enums.SeriesKind.PanoramaBracket) => "Panorama-Belichtungsreihen",
+        _ => kind,
+    };
+}
+
 /// <summary>Ort-Teil eines gespeicherten Filters (GeoNames-Ids sind katalogübergreifend stabil).</summary>
 public sealed record SmartAlbumPlace(IReadOnlyList<int> PlaceIds, bool IncludeWithoutLocation, bool IncludeWithoutPlaceName, string? Label);
 
@@ -74,6 +108,9 @@ public sealed record SmartAlbumFilter
     /// <summary>Eigenes Album über seinen Namen (Filter „Album“).</summary>
     public string? AlbumName { get; init; }
 
+    /// <summary>Filter „Serien“: Arten und Zustand (Stufe 3 Teil B); null = ohne.</summary>
+    public SmartAlbumSeries? Series { get; init; }
+
     /// <summary>true, wenn kein Teil wirkt (ein solches Album zeigt alles — beim Speichern abgelehnt).</summary>
     [JsonIgnore]
     public bool IsEmpty
@@ -81,7 +118,7 @@ public sealed record SmartAlbumFilter
            && Tags.Count == 0 && TagMode != "None"
            && Persons.Count == 0 && PersonMode is null or "Any" or "All"
            && Relations.Count == 0 && Categories.Count == 0 && Motifs.Count == 0
-           && Place is null && FolderPath is null && AlbumName is null;
+           && Place is null && FolderPath is null && AlbumName is null && Series is null;
 
     public string ToJson() => JsonSerializer.Serialize(this, s_json);
 
@@ -193,6 +230,11 @@ public sealed record SmartAlbumFilter
         if (AlbumName is { } album)
         {
             parts.Add($"Album „{album}“");
+        }
+
+        if (Series is { } series)
+        {
+            parts.Add(series.Describe());
         }
 
         return parts;

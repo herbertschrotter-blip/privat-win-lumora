@@ -358,6 +358,47 @@
                         <StackPanel>
                             <TextBlock Text="Panorama" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
 
+                            <!-- Quelle (Stufe 3 Teil B): ein Wechsel liest andere Dateien — neue Analyse, neue Vorschau-Sitzung -->
+                            <TextBlock Style="{StaticResource SectionHead}" Text="QUELLE" />
+                            <StackPanel AutomationProperties.AutomationId="MergeSource" AutomationProperties.Name="Quelle">
+                                <RadioButton Style="{StaticResource ChoiceButton}" GroupName="Source" IsChecked="{Binding IsSourceAuto}" IsEnabled="{Binding SourceChoiceMatters}"
+                                             AutomationProperties.AutomationId="MergeSourceAuto" AutomationProperties.Name="Quelle automatisch">
+                                    <StackPanel>
+                                        <TextBlock Text="Automatisch" />
+                                        <TextBlock Style="{StaticResource Small}" Text="RAW, wenn alle Fotos ein unterstütztes DNG haben, sonst JPEG" />
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton Style="{StaticResource ChoiceButton}" GroupName="Source" IsChecked="{Binding IsSourceJpeg}" IsEnabled="{Binding SourceChoiceMatters}"
+                                             AutomationProperties.AutomationId="MergeSourceJpeg" AutomationProperties.Name="Quelle JPEG">
+                                    <StackPanel>
+                                        <TextBlock Text="JPEG" />
+                                        <TextBlock Style="{StaticResource Small}" Text="die JPEG-Fassungen der Kamera" />
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton Style="{StaticResource ChoiceButton}" GroupName="Source" IsChecked="{Binding IsSourceRaw}" IsEnabled="{Binding SourceChoiceMatters}"
+                                             AutomationProperties.AutomationId="MergeSourceRaw" AutomationProperties.Name="Quelle RAW">
+                                    <StackPanel>
+                                        <TextBlock Text="RAW" />
+                                        <TextBlock Style="{StaticResource Small}" Text="DNG mit eigener 16-bit-Entwicklung, andere Rohformate über die Raw-Bilderweiterung" />
+                                    </StackPanel>
+                                </RadioButton>
+                                <Border Margin="0,4,0,0" Padding="8,6" CornerRadius="6" Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                        Visibility="{Binding HasSourceInfo, Converter={StaticResource BoolToVis}}">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding SourceSentence}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                   AutomationProperties.AutomationId="MergeSourceSentence" />
+                                        <ItemsControl ItemsSource="{Binding SourceHints}" Focusable="False" AutomationProperties.AutomationId="MergeSourceHints">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding StringFormat='• {0}'}" Style="{StaticResource Small}" Margin="0,2,0,0" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock Style="{StaticResource Small}" Margin="0,4,0,0" Text="Ein Wechsel liest andere Dateien und richtet neu aus. Ein RAW und sein JPEG im selben Ordner sind ein Foto." />
+                            </StackPanel>
+
                             <TextBlock Style="{StaticResource SectionHead}" Text="AUFNAHMEART" />
                             <ItemsControl ItemsSource="{Binding Projections}" Focusable="False" AutomationProperties.AutomationId="MergeProjections">
                                 <ItemsControl.ItemsPanel>
@@ -401,8 +442,12 @@
                             <!-- Kugel 360°: Horizontstreifen | 2 : 1 (Abnahme Nr. 4) -->
                             <StackPanel Visibility="{Binding IsSphere, Converter={StaticResource BoolToVis}}" AutomationProperties.AutomationId="MergeSphereForm">
                                 <TextBlock Style="{StaticResource SectionHead}" Text="KUGEL 360°" />
-                                <RadioButton Style="{StaticResource ChoiceButton}" GroupName="Sphere" Content="Horizontstreifen (wie bisher in Photoshop)" IsChecked="{Binding IsSphereBand}" />
-                                <RadioButton Style="{StaticResource ChoiceButton}" GroupName="Sphere" Content="2 : 1 · Rundum-Bild, Zenit/Nadir gefüllt, für 360°-Betrachter" IsChecked="{Binding IsSphereFull}" />
+                                <RadioButton Style="{StaticResource ChoiceButton}" GroupName="Sphere" IsChecked="{Binding IsSphereBand}" AutomationProperties.Name="Horizontstreifen">
+                                    <TextBlock Text="Horizontstreifen (wie bisher in Photoshop)" TextWrapping="Wrap" />
+                                </RadioButton>
+                                <RadioButton Style="{StaticResource ChoiceButton}" GroupName="Sphere" IsChecked="{Binding IsSphereFull}" AutomationProperties.Name="2 : 1 Rundum-Bild">
+                                    <TextBlock Text="2 : 1 · Rundum-Bild, Zenit/Nadir gefüllt, für 360°-Betrachter" TextWrapping="Wrap" />
+                                </RadioButton>
                                 <TextBlock Style="{StaticResource Small}" Text="Vorausgewählt ist die zuletzt gewählte Form (Einstellungen › Zusammenfügen)." />
                             </StackPanel>
 
@@ -435,35 +480,67 @@
                             <TextBlock Style="{StaticResource Small}" Margin="0,4,0,0"
                                        Text="Buntheit wie in Photoshop; Helligkeit und Kontrast bleiben. „Aus“ bleibt treu zu den Quellen. Der Regler tont nur neu und wird gemerkt." />
 
+                            <!-- Ausgabe (Stufe 3 Teil B): JPEG oder TIFF 16 bit -->
+                            <TextBlock Style="{StaticResource SectionHead}" Text="AUSGABE" />
+                            <StackPanel AutomationProperties.AutomationId="MergeFormat" AutomationProperties.Name="Ausgabe">
+                                <RadioButton Style="{StaticResource ChoiceButton}" GroupName="Format" IsChecked="{Binding IsFormatJpeg}"
+                                             AutomationProperties.AutomationId="MergeFormatJpeg" AutomationProperties.Name="Ausgabe JPEG">
+                                    <StackPanel>
+                                        <TextBlock Text="JPEG" />
+                                        <TextBlock Style="{StaticResource Small}" Text="{Binding JpegHint, Mode=OneTime}" />
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton Style="{StaticResource ChoiceButton}" GroupName="Format" IsChecked="{Binding IsFormatTiff}"
+                                             AutomationProperties.AutomationId="MergeFormatTiff" AutomationProperties.Name="Ausgabe TIFF 16 bit">
+                                    <StackPanel>
+                                        <TextBlock Text="TIFF 16 bit" />
+                                        <TextBlock Style="{StaticResource Small}" Text="{Binding TiffHint, Mode=OneTime}" />
+                                    </StackPanel>
+                                </RadioButton>
+                            </StackPanel>
+
+                            <!-- Größe (Stufe 3 Teil B): Voll / 16K / 8K, nicht Machbares ausgegraut mit Grund und Zahl -->
                             <TextBlock Style="{StaticResource SectionHead}" Text="GRÖSSE" />
-                            <ItemsControl ItemsSource="{Binding Sizes}" Focusable="False" AutomationProperties.AutomationId="MergeSizes">
+                            <ItemsControl ItemsSource="{Binding Sizes}" Focusable="False" AutomationProperties.AutomationId="MergeSizes" AutomationProperties.Name="Größe">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate DataType="{x:Type local:MergeSizeItem}">
-                                        <Border x:Name="Size" CornerRadius="6" Padding="8,5" Margin="0,0,0,4" BorderThickness="1"
-                                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                                        <RadioButton x:Name="Size" GroupName="Size" Margin="0,0,0,4" IsChecked="{Binding IsSelected}" IsEnabled="{Binding IsAvailable}"
+                                                     AutomationProperties.Name="{Binding AutomationName}" ToolTip="{Binding Detail}" ToolTipService.ShowOnDisabled="True">
                                             <StackPanel>
                                                 <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                                                 <TextBlock Text="{Binding Detail}" Style="{StaticResource Small}" />
                                             </StackPanel>
-                                        </Border>
+                                        </RadioButton>
                                         <DataTemplate.Triggers>
-                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                                <Setter TargetName="Size" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
-                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding IsAvailable}" Value="False">
-                                                <Setter TargetName="Size" Property="Opacity" Value="0.5" />
+                                                <Setter TargetName="Size" Property="Opacity" Value="0.55" />
                                             </DataTrigger>
                                         </DataTemplate.Triggers>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <TextBlock Style="{StaticResource Small}" Text="Volle Auflösung ist Standard. Reicht der Arbeitsspeicher nicht oder wäre eine Kante länger als 65 500 px (JPEG), nimmt Lumora die größte passende Stufe." />
+                            <TextBlock Style="{StaticResource Small}" Text="Volle Auflösung ist Standard. 16K bzw. 8K begrenzen die lange Kante. Reicht der Arbeitsspeicher nicht oder wäre eine Kante zu lang (JPEG 65 500 px, TIFF 65 535 px bzw. 4 GB), ist die Stufe ausgegraut — mit Grund und größter passender Größe." />
+
+                            <!-- Lücken mit LaMa füllen (Stufe 3 Teil B) -->
+                            <TextBlock Style="{StaticResource SectionHead}" Text="LÜCKEN" />
+                            <CheckBox IsChecked="{Binding UseInpaint}" IsEnabled="{Binding CanUseInpaint}" FontSize="12" AutomationProperties.AutomationId="MergeInpaint"
+                                      AutomationProperties.Name="Lücken mit LaMa füllen" ToolTipService.ShowOnDisabled="True" ToolTip="{Binding InpaintHint}">
+                                <TextBlock Text="Lücken mit LaMa füllen (KI-Modell aus „Foto verbessern“)" TextWrapping="Wrap" />
+                            </CheckBox>
+                            <TextBlock Style="{StaticResource Small}" Margin="0,2,0,0" Text="{Binding InpaintHint}" AutomationProperties.AutomationId="MergeInpaintHint" />
 
                             <TextBlock Style="{StaticResource SectionHead}" Text="ERGEBNIS" />
                             <Border CornerRadius="6" Padding="8,6" Opacity="0.55" BorderThickness="1" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
                                 <StackPanel>
                                     <TextBlock Text="Danach hochskalieren · kommt später" FontSize="12" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                                     <TextBlock Style="{StaticResource Small}" Text="Nur nach dem Zusammenfügen, gedämpft, mit dem Modell aus „Foto verbessern“ (Stufe 4)." />
+                                </StackPanel>
+                            </Border>
+                            <Border Margin="0,6,0,0" CornerRadius="6" Padding="8,6" Opacity="0.55" BorderThickness="1" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                    AutomationProperties.Name="{Binding HuginText, Mode=OneTime}">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding HuginText, Mode=OneTime}" FontSize="12" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                    <TextBlock Style="{StaticResource Small}" Text="Zum Vergleich, etwa bei Felsen im Nahbereich — als eigenes Programm über „Modelle &amp; Daten“ (Stufe 3 Teil C)." />
                                 </StackPanel>
                             </Border>
                         </StackPanel>

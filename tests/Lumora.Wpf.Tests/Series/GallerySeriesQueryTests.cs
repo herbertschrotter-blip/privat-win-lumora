@@ -116,6 +116,84 @@ public sealed class GallerySeriesQueryTests : IAsyncLifetime
         (await IdsAsync(Query(new GallerySeriesFilter(null, SeriesStateFilter.Dismissed, false)))).Should().Equal(_files.Take(3));
     }
 
+    /// <summary>Ergebnis der Serie (Stufe 3 Teil B): mit <c>SeriesId</c> und Quellen, Werkzeug „lumora“ bzw. „extern“.</summary>
+    private async Task<int> AddSeriesResultAsync(Folder folder, string name, string tools = "lumora", DateTime? created = null)
+    {
+        var result = await _db.AddFileAsync(folder, name);
+        await using var ctx = _db.Factory.Create();
+        ctx.MergedPhotos.Add(new MergedPhoto { FileId = result.Id, Method = MergeMethod.Panorama, SourceCount = 3, SeriesId = _seriesId, Tools = tools, RecipeJson = "{}", CreatedAtUtc = created ?? DateTime.UtcNow, BatchId = 0 });
+        for (var i = 0; i < 3; i++)
+        {
+            ctx.MergedPhotoSources.Add(new MergedPhotoSource { ResultFileId = result.Id, SourceFileId = _files[i], Position = i });
+        }
+
+        await ctx.SaveChangesAsync();
+        return result.Id;
+    }
+
+    [Fact]
+    public async Task Titelkachel_nach_dem_Zusammenfuegen_ist_das_juengste_Ergebnis_im_Ordner_der_Serie()
+    {
+        var tiles = Query(new GallerySeriesFilter(null, SeriesStateFilter.All, OneTilePerSeries: true));
+        var series = new SeriesService(_db.Factory, new SeriesSettingsStore(_db.Factory));
+
+        var elsewhere = await AddSeriesResultAsync(_other, "p_0_panorama.jpg", created: DateTime.UtcNow.AddMinutes(-5));
+        (await IdsAsync(tiles)).Should().Equal([_files[0]], "das Ergebnis liegt in einem anderen Ordner — die Serie fiele sonst aus der Seite ihres Ordners");
+        (await series.GetMarksAsync([elsewhere]))[elsewhere].Should().Match<SeriesMark>(m => m.IsResult && !m.IsCover && m.IsMerged);
+
+        var next = await AddSeriesResultAsync(_folder, "p_0_panorama.tif");
+        (await IdsAsync(tiles)).Should().Equal(next);
+        (await IdsAsync(Query(new GallerySeriesFilter(null, SeriesStateFilter.Merged, OneTilePerSeries: true), folderId: _folder.Id, subfolders: false))).Should().Equal(next);
+        (await IdsAsync(Query(new GallerySeriesFilter(null, SeriesStateFilter.All, OneTilePerSeries: false)))).Should().Equal(_files.Take(3), "die Mitglieder bleiben die Fotos der Serie");
+        var marks = await series.GetMarksAsync([next, _files[0]]);
+        marks[next].Should().Match<SeriesMark>(m => m.IsResult && m.IsCover && m.SeriesId == _seriesId && m.Kind == SeriesKind.Panorama);
+        marks[_files[0]].Should().Match<SeriesMark>(m => !m.IsResult && m.IsCover, "das erste Foto bleibt Titelbild der Serie in den Daten");
+
+        // ein fehlendes Ergebnis ist nie Titelkachel
+        await using (var ctx = _db.Factory.Create())
+        {
+            (await ctx.Files.FindAsync(next))!.Missing = true;
+            await ctx.SaveChangesAsync();
+        }
+
+        (await IdsAsync(tiles)).Should().Equal(_files[0]);
+    }
+
+    [Fact]
+    public async Task Falsch_zugeordnete_eigene_Ergebnis_Datei_wird_geloest_und_nie_wieder_zugeordnet()
+    {
+        var series = new SeriesService(_db.Factory, new SeriesSettingsStore(_db.Factory));
+        var store = new Lumora.Services.Merge.MergedPhotoStore(_db.Factory);
+        var external = await AddSeriesResultAsync(_folder, "p_0_photoshop.jpg", Lumora.Services.Merge.MergedPhotoInfo.ExternalTools);
+        (await IdsAsync(Query(new GallerySeriesFilter(null, SeriesStateFilter.Merged, false)))).Should().Equal(_files.Take(3));
+        (await store.GetMarksAsync([external])).Should().ContainKey(external);
+        var own = await AddSeriesResultAsync(_other, "p_0_lumora.jpg");
+
+        (await series.DetachExternalResultAsync(own)).Should().BeFalse("nur zugeordnete Dateien anderer Programme lassen sich lösen");
+        (await series.DetachExternalResultAsync(external)).Should().BeTrue();
+        (await series.DetachExternalResultAsync(external)).Should().BeFalse("schon gelöst");
+
+        (await store.GetMarksAsync([external])).Should().BeEmpty("keine Ergebnis-Marke mehr");
+        (await store.GetInfoAsync(external)).Should().BeNull("keine Lightbox-Info");
+        (await series.GetMarksAsync([external])).Should().BeEmpty("auch keine Titelkachel");
+        await using var ctx = _db.Factory.Create();
+        var tomb = await ctx.MergedPhotos.AsNoTracking().SingleAsync(m => m.FileId == external);
+        tomb.Should().Match<MergedPhoto>(m => m.Tools == Lumora.Services.Merge.MergedPhotoInfo.RejectedExternalTools && m.SeriesId == null);
+        (await ctx.MergedPhotoSources.CountAsync(m => m.ResultFileId == external)).Should().Be(0);
+        (await IdsAsync(Query(new GallerySeriesFilter(null, SeriesStateFilter.Open, false)))).Should().BeEmpty("das eigene Lumora-Ergebnis in „Export“ gilt weiter");
+    }
+
+    [Fact]
+    public async Task Intelligentes_Album_mit_Arten_und_Zustand_zeigt_dieselben_Serien_wie_die_Galerie()
+    {
+        var filter = new Lumora.Services.Albums.SmartAlbumFilter { Series = new Lumora.Services.Albums.SmartAlbumSeries(["Panorama"], "Open", false) };
+        var query = await _source.BuildSmartQueryAsync(filter, _db.LibraryId, [_db.LibraryId], CancellationToken.None);
+        (await IdsAsync(query)).Should().Equal(_files.Take(3));
+
+        var other = new Lumora.Services.Albums.SmartAlbumFilter { Series = new Lumora.Services.Albums.SmartAlbumSeries(["Burst"], "All", true) };
+        (await IdsAsync(await _source.BuildSmartQueryAsync(other, _db.LibraryId, [_db.LibraryId], CancellationToken.None))).Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Quellen_einklappen_nur_mit_Ergebnis_im_Bereich_und_nicht_neben_dem_Serien_Filter()
     {

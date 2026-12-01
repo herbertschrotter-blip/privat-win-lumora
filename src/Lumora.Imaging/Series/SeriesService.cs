@@ -46,6 +46,8 @@ public sealed record SeriesQuery(
 /// „Panorama · 26 Fotos“). <see cref="IsOffered"/>: Rahmen, Filter und Ein-Klick (Sicherheit ≥ 0,7, nicht verworfen).
 /// </summary>
 /// <param name="OnlineOnly">Fotos der Serie nur in OneDrive (Grund „online-only:n“; Tooltip und Platzhalter-Hinweis, Teil B 0.5.53).</param>
+/// <param name="IsResult">Die Datei ist das Ergebnis der Serie, kein Foto von ihr (Stufe 3 Teil B: Titelkachel nach dem Zusammenfügen) —
+/// Rahmen nur als Titelkachel bei „eine Kachel je Serie“, sonst trägt sie nur ihre Ergebnis-Marke.</param>
 public sealed record SeriesMark(
     int FileId,
     int SeriesId,
@@ -56,7 +58,8 @@ public sealed record SeriesMark(
     SeriesState State,
     bool IsMerged,
     double Confidence,
-    int OnlineOnly = 0)
+    int OnlineOnly = 0,
+    bool IsResult = false)
 {
     public bool IsOffered => Confidence >= SeriesLimits.OfferThreshold && State != SeriesState.Dismissed;
 }
@@ -163,6 +166,13 @@ public interface ISeriesService
     Task<int> AddItemsAsync(int seriesId, IReadOnlyCollection<int> fileIds, CancellationToken ct = default);
 
     /// <summary>
+    /// Falsch zugeordnete eigene Ergebnis-Datei lösen (Nachtrag 0.5.53 Nr. 11, gebaut in Stufe 3 Teil B): nur für ein Ergebnis, das die
+    /// Erkennung zugeordnet hat (<c>Tools</c> „extern“). Die Zeile bleibt als „extern-abgelehnt“ ohne Serie und ohne Quellen stehen — so ordnet
+    /// die nächste Erkennung die Datei nicht wieder zu, und die Serie ist sofort wieder offen. Liefert false, wenn es nichts zu lösen gab.
+    /// </summary>
+    Task<bool> DetachExternalResultAsync(int resultFileId, CancellationToken ct = default) => Task.FromResult(false);
+
+    /// <summary>
     /// Ein-Klick: Auftrag für <see cref="IMergeService.OpenPreviewSession"/> mit Verfahren und Aufnahmeart aus dem Vorschlag und
     /// der Serie; null, wenn das Verfahren noch nicht gebaut ist (Stufe 2: nur Panorama) oder weniger als zwei Fotos übrig sind.
     /// </summary>
@@ -229,9 +239,25 @@ public static class SeriesSql
         WHERE ix.Origin <> 2 AND ({seriesCondition})
         """;
 
-    /// <summary><see cref="IsCover"/> als nicht korrelierte Unterabfrage (Teil B 0.5.53, Alias <c>sx</c>): die Titelbilder der Serien.</summary>
+    /// <summary>
+    /// <see cref="IsCover"/> als nicht korrelierte Unterabfrage (Teil B 0.5.53, Alias <c>sx</c>): die Titelbilder der Serien — nach dem
+    /// Zusammenfügen das jüngste Ergebnis der Serie (Stufe 3 Teil B, <see cref="ResultCover"/>), sonst das erste Foto.
+    /// </summary>
     public static string CoverIds(string seriesCondition) => $"""
-        SELECT sx.CoverFileId FROM PhotoSeries sx WHERE sx.CoverFileId IS NOT NULL AND ({seriesCondition})
+        SELECT COALESCE({ResultCover("sx")}, sx.CoverFileId) FROM PhotoSeries sx
+        WHERE (sx.CoverFileId IS NOT NULL OR {ResultCover("sx")} IS NOT NULL) AND ({seriesCondition})
+        """;
+
+    /// <summary>
+    /// Titelkachel nach dem Zusammenfügen (Stufe 3 Teil B, offener Punkt aus Nachtrag 0.5.53 Nr. 19): das jüngste vorhandene Ergebnis der
+    /// Serie <paramref name="s"/> (über <c>MergedPhotos.SeriesId</c>, nicht fehlend, nicht „extern-abgelehnt“), das im Ordner der Serie liegt —
+    /// ein Ergebnis in einem anderen Ordner (Unterordner, „eine Ebene höher“) fiele aus der Seite eines Ordners heraus und mit ihm die
+    /// Serie; dann bleibt das erste Foto das Titelbild. NULL ohne solches Ergebnis.
+    /// </summary>
+    public static string ResultCover(string s) => $"""
+        (SELECT mr.FileId FROM MergedPhotos mr JOIN Files fr ON fr.Id = mr.FileId
+         WHERE mr.SeriesId = {s}.Id AND fr.FolderId = {s}.FolderId AND fr.Missing = 0 AND mr.Tools <> '{Lumora.Services.Merge.MergedPhotoInfo.RejectedExternalTools}'
+         ORDER BY mr.CreatedAtUtc DESC, mr.FileId DESC LIMIT 1)
         """;
 
     /// <summary>„Eine Kachel je Serie“: Titelbild — die Datei <paramref name="f"/> ist das erste Foto ihrer Serie (Alias <c>sc</c>).</summary>
@@ -294,6 +320,39 @@ public sealed class SeriesService(
                         r.GetDouble(7),
                         reasons.Contains(SeriesReasons.OnlineOnly, StringComparison.Ordinal) ? OnlineOnlyOf(reasons) : 0);
                     if (!result.TryGetValue(mark.FileId, out var known) || Rank(mark) > Rank(known))
+                    {
+                        result[mark.FileId] = mark;
+                    }
+                }
+            }
+
+            // Ergebnisse der Serien (Stufe 3 Teil B): die Titelkachel einer zusammengefügten Serie ist ihr Ergebnis — Marke ohne Mitgliedschaft
+            foreach (var chunk in fileIds.Distinct().Where(id => !result.ContainsKey(id)).Chunk(400))
+            {
+                ct.ThrowIfCancellationRequested();
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = $"""
+                    SELECT mr.FileId, s.Id, s.Kind, s.SuggestedProjection, s.ItemCount, {SeriesSql.ResultCover("s")} = mr.FileId, s.State, s.Confidence, s.ReasonsJson
+                    FROM MergedPhotos mr JOIN PhotoSeries s ON s.Id = mr.SeriesId
+                    WHERE mr.FileId IN ({string.Join(',', chunk)}) AND mr.Tools <> '{Lumora.Services.Merge.MergedPhotoInfo.RejectedExternalTools}' AND s.ItemCount >= 2;
+                    """;
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    var reasons = r.GetString(8);
+                    var mark = new SeriesMark(
+                        r.GetInt32(0),
+                        r.GetInt32(1),
+                        (SeriesKind)r.GetInt32(2),
+                        r.IsDBNull(3) ? null : (PanoramaProjection)r.GetInt32(3),
+                        r.GetInt32(4),
+                        !r.IsDBNull(5) && r.GetInt64(5) != 0,
+                        (SeriesState)r.GetInt32(6),
+                        IsMerged: true,
+                        r.GetDouble(7),
+                        reasons.Contains(SeriesReasons.OnlineOnly, StringComparison.Ordinal) ? OnlineOnlyOf(reasons) : 0,
+                        IsResult: true);
+                    if (!result.TryGetValue(mark.FileId, out var known) || (mark.IsCover && !known.IsCover))
                     {
                         result[mark.FileId] = mark;
                     }
@@ -554,7 +613,7 @@ public sealed class SeriesService(
                     SELECT s.Id, f.Id, COALESCE((SELECT MAX(x.Position) + 1 FROM PhotoSeriesItems x WHERE x.SeriesId = s.Id), 0), NULL, 1
                     FROM PhotoSeries s JOIN Files f ON f.FolderId = s.FolderId AND f.LibraryId = s.LibraryId
                     WHERE s.Id = $s AND f.Id = $f AND f.MediaType = 0 AND f.Missing = 0
-                      AND NOT EXISTS (SELECT 1 FROM MergedPhotos m WHERE m.FileId = f.Id)
+                      AND NOT EXISTS (SELECT 1 FROM MergedPhotos m WHERE m.FileId = f.Id AND m.Tools <> 'extern-abgelehnt')
                       AND NOT EXISTS (SELECT 1 FROM PhotoVariants v WHERE v.FileId = f.Id)
                     ON CONFLICT(SeriesId, FileId) DO UPDATE SET Origin = 1 WHERE Origin = 2;
                     """, ("$s", seriesId), ("$f", id));
@@ -639,6 +698,43 @@ public sealed class SeriesService(
 
     public Task RedetectAsync(int? libraryId = null, CancellationToken ct = default)
         => index?.RedetectAsync(libraryId, ct) ?? Task.CompletedTask;
+
+    public async Task<bool> DetachExternalResultAsync(int resultFileId, CancellationToken ct = default)
+    {
+        var (seriesId, library) = await WriteAsync<(int? SeriesId, int? Library)>((c, tx) =>
+        {
+            int? series = null, lib = null;
+            using (var read = c.CreateCommand())
+            {
+                read.Transaction = tx;
+                read.CommandText = "SELECT m.SeriesId, f.LibraryId FROM MergedPhotos m JOIN Files f ON f.Id = m.FileId WHERE m.FileId = $id AND m.Tools = $tools;";
+                read.Parameters.AddWithValue("$id", resultFileId);
+                read.Parameters.AddWithValue("$tools", Lumora.Services.Merge.MergedPhotoInfo.ExternalTools);
+                using var r = read.ExecuteReader();
+                if (!r.Read())
+                {
+                    return (null, null);
+                }
+
+                series = r.IsDBNull(0) ? null : r.GetInt32(0);
+                lib = r.GetInt32(1);
+            }
+
+            // Grabstein statt Löschen: die Suche nach vorhandenen Ergebnissen überspringt jede Datei mit MergedPhotos-Zeile — die Datei wird
+            // nie wieder zugeordnet; als Foto einer Serie zählt sie wieder (Stufe A und „Zur Serie hinzufügen“ lassen nur echte Ergebnisse aus)
+            SeriesCatalog.Execute(c, tx, "DELETE FROM MergedPhotoSources WHERE ResultFileId = $id;", ("$id", resultFileId));
+            SeriesCatalog.Execute(c, tx, "UPDATE MergedPhotos SET Tools = $rejected, SeriesId = NULL, SourceCount = 0 WHERE FileId = $id;",
+                ("$id", resultFileId), ("$rejected", Lumora.Services.Merge.MergedPhotoInfo.RejectedExternalTools));
+            return (series, lib);
+        }, ct).ConfigureAwait(false);
+        if (library is not { } libraryId)
+        {
+            return false;
+        }
+
+        _messenger.Send(new SeriesChangedMessage(libraryId, SeriesChangeKind.State, seriesId is { } id ? [id] : []));
+        return true;
+    }
 
     // ------------------------------------------------------------------ intern
 

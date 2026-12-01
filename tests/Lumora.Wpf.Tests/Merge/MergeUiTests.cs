@@ -829,6 +829,53 @@ public sealed class MergeUiTests : IDisposable
 
         public Task<MergeAvailability> GetAvailabilityAsync(CancellationToken ct = default) => Task.FromResult(Availability);
 
+        // ---- Stufe 3 Teil B: Quelle, Format, Größe, LaMa ----------------------------------------------------------
+
+        /// <summary>Quellen je Wahl (JPEG- bzw. RAW-Fassung); null = <see cref="Sources"/>.</summary>
+        public Func<MergeSourceChoice, IReadOnlyList<MergeSourceInfo>>? SourcesFor { get; set; }
+
+        /// <summary>Satz zur Quelle je Wahl; null = keiner (ältere Analyse).</summary>
+        public Func<MergeSourceChoice, MergeSourceSummary?>? SummaryFor { get; set; }
+
+        /// <summary>Hinweise der Analyse zusätzlich zu den Sperr-Hinweisen.</summary>
+        public IReadOnlyList<MergeNote> AnalysisNotes { get; set; } = [];
+
+        public List<MergeSourceChoice> AnalyzedWith { get; } = [];
+
+        public List<(MergeSourceChoice? Source, MergeOutputFormat? Format, MergeSize? Size)> Remembered { get; } = [];
+
+        public bool InpaintReady { get; set; }
+
+        /// <summary>Größenliste der Schätzung je Format; null = ältere Sitzung ohne Größenwahl.</summary>
+        public Func<MergeOutputFormat, IReadOnlyList<MergeSizeEstimate>>? SizesFor { get; set; }
+
+        /// <summary>Leseweg je Quelle nach der Vorschau.</summary>
+        public IReadOnlyList<MergeSourceReport> Reports { get; set; } = [];
+
+        /// <summary>Genauigkeit der Rechenkette (16 bei DNG).</summary>
+        public int Bits { get; set; } = 8;
+
+        public Task<MergeAnalysis> AnalyzeAsync(IReadOnlyList<int> fileIds, MergeSourceChoice source, CancellationToken ct = default)
+        {
+            AnalyzedWith.Add(source);
+            var sources = SourcesFor?.Invoke(source) ?? Sources;
+            var methods = Enum.GetValues<MergeMethod>().Select(m => m == MergeMethod.Panorama
+                ? new MergeMethodInfo(m, MergeTexts.Method(m), true, true, "passt · überlappende Fotos einer Szene")
+                : new MergeMethodInfo(m, MergeTexts.Method(m), false, false, "kommt später")).ToList();
+            var notes = Mixed ? new List<MergeNote> { new("mixed-libraries", MergeTexts.BlockedMixedLibraries) } : [.. AnalysisNotes];
+            return Task.FromResult(new MergeAnalysis(sources, Neighbors, Mixed ? null : 1, Mixed, methods, MergeMethod.Panorama, PanoramaProjection.Auto, notes, 0, 0,
+                SummaryFor?.Invoke(source)));
+        }
+
+        public Task RememberChoicesAsync(MergeSourceChoice? source, MergeOutputFormat? format, MergeSize? size, CancellationToken ct = default)
+        {
+            Remembered.Add((source, format, size));
+            Settings = Settings with { Source = source ?? Settings.Source, Format = format ?? Settings.Format, Size = size ?? Settings.Size };
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> IsInpaintModelReadyAsync(CancellationToken ct = default) => Task.FromResult(InpaintReady);
+
         public Task<MergeAnalysis> AnalyzeAsync(IReadOnlyList<int> fileIds, CancellationToken ct = default)
         {
             var methods = Enum.GetValues<MergeMethod>().Select(m => m == MergeMethod.Panorama
@@ -934,6 +981,24 @@ public sealed class MergeUiTests : IDisposable
 
         public MergeEstimate Estimate() => new(2000, 800, 1, null, 2_000_000_000, 9_000_000_000, TimeSpan.FromSeconds(40), 400_000);
 
+        public List<(MergeOutputFormat? Format, MergeSize? Size)> Estimates { get; } = [];
+
+        public MergeEstimate Estimate(MergeOutputFormat? format, MergeSize? size)
+        {
+            Estimates.Add((format, size));
+            if (owner.SizesFor is not { } sizesFor)
+            {
+                return Estimate();
+            }
+
+            var sizes = sizesFor(format ?? MergeOutputFormat.Jpeg);
+            var pick = sizes.FirstOrDefault(s => s.Size == (size ?? MergeSize.Full)) ?? sizes[0];
+            return new MergeEstimate(pick.Width, pick.Height, pick.Scale, pick.Reason, pick.PeakBytes, 9_000_000_000, TimeSpan.FromSeconds(40), pick.DiskBytes, sizes,
+                format ?? MergeOutputFormat.Jpeg, size ?? MergeSize.Full, owner.Bits);
+        }
+
+        public IReadOnlyList<MergeSourceReport> SourceReports => owner.Reports;
+
         public async Task<MergeSaveResult> SaveAsync(MergeSaveOptions? options = null, CancellationToken ct = default)
         {
             SaveOptions.Add(options!);
@@ -948,7 +1013,9 @@ public sealed class MergeUiTests : IDisposable
                 await _release.Task;
             }
 
-            return new MergeSaveResult(true, 77, 5, Path.Combine(root, "IMG_0001_panorama.jpg"), 2000, 800, 1, [], null);
+            var tiff = options?.Format == MergeOutputFormat.Tiff16;
+            return new MergeSaveResult(true, 77, 5, Path.Combine(root, tiff ? "IMG_0001_panorama.tif" : "IMG_0001_panorama.jpg"), 2000, 800, 1, [], null,
+                options?.Format ?? MergeOutputFormat.Jpeg, owner.Bits);
         }
 
         public void ReleaseSave() => _release.TrySetResult();
@@ -976,7 +1043,8 @@ public sealed class MergeUiTests : IDisposable
                 ? new MergeQuality(true, [], 0.5, 0.8, 1.2, Request.FileIds.Count, Request.FileIds.Count)
                 : new MergeQuality(false, [MergeTexts.Problem("tilted")], 3, 0.1, 0.3, Request.FileIds.Count, Request.FileIds.Count);
             var projection = options.Projection == PanoramaProjection.Auto ? PanoramaProjection.Cylindrical : options.Projection;
-            Current = new MergePreview(path, 100, 50, 2000, 800, projection, PanoramaProjection.Cylindrical, options.SphereForm ?? MergeSphereForm.Band, quality, owner.PreviewNotes, owner.Dropped, TimeSpan.FromSeconds(1.5), frame);
+            Current = new MergePreview(path, 100, 50, 2000, 800, projection, PanoramaProjection.Cylindrical, options.SphereForm ?? MergeSphereForm.Band, quality, owner.PreviewNotes, owner.Dropped, TimeSpan.FromSeconds(1.5), frame,
+                owner.Bits);
             return Current;
         }
     }
@@ -1067,7 +1135,7 @@ public sealed class MergeUiTests : IDisposable
         }
     }
 
-    private sealed class BindingErrors : TraceListener
+    internal sealed class BindingErrors : TraceListener
     {
         public BindingErrors()
         {

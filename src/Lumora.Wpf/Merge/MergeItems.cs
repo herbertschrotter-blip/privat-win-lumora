@@ -13,13 +13,17 @@ namespace Lumora.Merge;
 /// <param name="AlbumId">Gestartet aus einem eigenen Album: „auch ins Album …“ (ADR-0078 Punkt 7).</param>
 /// <param name="Options">„Neu berechnen…“: Optionen aus dem gespeicherten Rezept.</param>
 /// <param name="RecomputeOf">„Neu berechnen…“: das Ergebnis, dessen Quellen und Rezept gelten (speichert als weitere Datei).</param>
+/// <param name="Format">„Neu berechnen…“: Format aus dem Rezept (Stufe 3); null = Einstellungen.</param>
+/// <param name="Size">„Neu berechnen…“: Größe aus dem Rezept (Stufe 3); null = Einstellungen.</param>
 public sealed record MergeStart(
     IReadOnlyList<int> FileIds,
     int? AlbumId = null,
     string? AlbumName = null,
     MergeOptions? Options = null,
     int? SeriesId = null,
-    int? RecomputeOf = null);
+    int? RecomputeOf = null,
+    MergeOutputFormat? Format = null,
+    MergeSize? Size = null);
 
 /// <summary>Ein Verfahren in der Liste links (Stufe 1: nur Panorama aktiv, übrige „kommt später“).</summary>
 public sealed partial class MergeMethodItem(MergeMethod method, string name) : ObservableObject
@@ -72,6 +76,12 @@ public sealed partial class MergeSourceItem(int fileId, string name) : Observabl
 
     public DateTime? CapturedAt { get; init; }
 
+    /// <summary>Alle Fassungen dieses Fotos (die Datei selbst, RAW- und JPEG-Geschwister) — ein Wechsel der Quelle behält die Haken je Foto.</summary>
+    public IReadOnlyList<int> PhotoFileIds { get; init; } = [];
+
+    /// <summary>Leseweg (Stufe 3): JPEG, DNG mit eigener Entwicklung, Raw-Bilderweiterung.</summary>
+    public MergeSourceDecode Decode { get; init; }
+
     public bool CanCheck => IsUsable;
 
     public bool HasMark => Mark.Length > 0;
@@ -106,8 +116,49 @@ public sealed partial class MergeProjectionItem(PanoramaProjection projection) :
     public bool IsSuggested => Projection != PanoramaProjection.Auto && Suggested == Projection;
 }
 
-/// <summary>Größe: volle Auflösung bzw. die größte passende Stufe; ausgegraute Stufen mit Zahl (Abnahme Nr. 11).</summary>
-public sealed record MergeSizeItem(string Title, string Detail, bool IsAvailable, bool IsSelected);
+/// <summary>
+/// Größe (Stufe 3 Teil B): Voll / 16K / 8K mit Maßen; nicht machbare bzw. mit der vollen Auflösung gleiche Stufen ausgegraut mit Grund und Zahl
+/// (Abnahme Nr. 11). Ein Klick wählt (Rückruf an das Fenster).
+/// </summary>
+public sealed partial class MergeSizeItem : ObservableObject
+{
+    private readonly Action<MergeSizeItem>? _chosen;
+
+    public MergeSizeItem(MergeSize size, string title, string detail, bool isAvailable, bool isSelected, Action<MergeSizeItem>? chosen = null)
+    {
+        Size = size;
+        Title = title;
+        _detail = detail;
+        _isAvailable = isAvailable;
+        _isSelected = isSelected;
+        _chosen = chosen;
+    }
+
+    public MergeSize Size { get; }
+
+    public string Title { get; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AutomationName))]
+    private string _detail;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AutomationName))]
+    private bool _isAvailable;
+
+    [ObservableProperty] private bool _isSelected;
+
+    /// <summary>Name für Sprachausgabe: Titel und Maße bzw. Grund.</summary>
+    public string AutomationName => Title + ", " + Detail + (IsAvailable ? string.Empty : " (nicht wählbar)");
+
+    partial void OnIsSelectedChanged(bool value)
+    {
+        if (value)
+        {
+            _chosen?.Invoke(this);
+        }
+    }
+}
 
 /// <summary>Hinweis- bzw. Warnstreifen über der Bühne.</summary>
 public sealed record MergeNoteItem(string Text, MergeNoteKind Kind);

@@ -29,8 +29,14 @@ public sealed partial class LightboxViewModel
     public ObservableCollection<LightboxInfoRow> MergeInfoRows { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasMergeInfo), nameof(MergeRowText))]
+    [NotifyPropertyChangedFor(nameof(HasMergeInfo), nameof(MergeRowText), nameof(CanDetachMerge))]
     private MergedPhotoInfo? _mergeInfo;
+
+    /// <summary>Ein von der Serien-Erkennung zugeordnetes eigenes Ergebnis lässt sich lösen (Nachtrag 0.5.53 Nr. 11, Stufe 3 Teil B).</summary>
+    public bool CanDetachMerge => MergeInfo is { IsExternal: true } && _merge is { HasSeries: true };
+
+    /// <summary>Serie des angezeigten Fotos für den Rechtsklick (Stufe 3 Teil B, Rest aus Stufe 2): Serie zeigen, zusammenfügen, Keine Serie.</summary>
+    [ObservableProperty] private Lumora.Imaging.Series.SeriesMark? _seriesMark;
 
     public bool HasMergeInfo => MergeInfo is not null;
 
@@ -50,6 +56,7 @@ public sealed partial class LightboxViewModel
     {
         var version = ++_mergeInfoVersion;
         MergeInfo = null;
+        SeriesMark = null;
         MergeInfoRows.Clear();
         if (_merge is null || CurrentItem is not { IsImage: true } item)
         {
@@ -57,6 +64,101 @@ public sealed partial class LightboxViewModel
         }
 
         _ = LoadMergeInfoAsync(item, version);
+        _ = LoadSeriesMarkAsync(item, version);
+    }
+
+    /// <summary>Serie der Datei nachladen (eine kleine Abfrage), damit der Rechtsklick sie synchron kennt.</summary>
+    private async Task LoadSeriesMarkAsync(LightboxItem item, int version)
+    {
+        if (_merge is not { HasSeries: true } merge)
+        {
+            return;
+        }
+
+        try
+        {
+            var mark = await merge.SeriesMarkAsync(item.FileId).ConfigureAwait(true);
+            if (!_disposed && version == _mergeInfoVersion && ReferenceEquals(item, CurrentItem))
+            {
+                SeriesMark = mark;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Lightbox: Serie nicht lesbar (FileId {FileId})", item.FileId);
+        }
+    }
+
+    /// <summary>Rechtsklick „Serie mit n Fotos zusammenfügen…“.</summary>
+    public Task MergeSeriesAsync()
+        => _merge is not null && SeriesMark is { } mark ? _merge.MergeSeriesAsync(mark.SeriesId, _mergeAlbum.Id, _mergeAlbum.Name, null) : Task.CompletedTask;
+
+    /// <summary>Rechtsklick „Serie zeigen“: Lightbox zu, Galerie mit Serien-Leiste.</summary>
+    public async Task ShowSeriesAsync()
+    {
+        if (_merge is null || SeriesMark is not { } mark)
+        {
+            return;
+        }
+
+        CloseCommand.Execute(null);
+        await _merge.ShowSeriesInGalleryAsync(mark.SeriesId).ConfigureAwait(true);
+    }
+
+    /// <summary>Rechtsklick „Keine Serie“ bzw. „Wieder als Serie zeigen“; danach die Marke neu.</summary>
+    public async Task SetSeriesDismissedAsync(bool dismissed)
+    {
+        if (_merge is null || SeriesMark is not { } mark || CurrentItem is not { } item)
+        {
+            return;
+        }
+
+        try
+        {
+            if (dismissed)
+            {
+                await _merge.DismissSeriesAsync(mark.SeriesId).ConfigureAwait(true);
+                ShowStatusText("„Keine Serie“ — in der Galerie im Flyout „Serien“ unter „Verworfene“ wieder herstellbar.");
+            }
+            else
+            {
+                await _merge.RestoreSeriesAsync(mark.SeriesId).ConfigureAwait(true);
+                ShowStatusText("Wieder als Serie gezeigt.");
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ShowStatusText("Nicht geändert: " + ex.Message);
+        }
+
+        await LoadSeriesMarkAsync(item, _mergeInfoVersion).ConfigureAwait(true);
+    }
+
+    /// <summary>„Zuordnung lösen“: ein falsch zugeordnetes eigenes Ergebnis (Serien-Erkennung) ist wieder ein gewöhnliches Foto.</summary>
+    [RelayCommand]
+    private async Task DetachMergeAsync()
+    {
+        if (_merge is null || MergeInfo is not { IsExternal: true } info || CurrentItem is not { } item)
+        {
+            return;
+        }
+
+        try
+        {
+            if (await _merge.DetachExternalAsync(info.FileId).ConfigureAwait(true))
+            {
+                ShowStatusText("Zuordnung gelöst — das Bild ist wieder ein gewöhnliches Foto, die Serie ist wieder offen. Die Erkennung ordnet es nicht wieder zu.");
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ShowStatusText("Nicht gelöst: " + ex.Message);
+        }
+
+        if (ReferenceEquals(item, CurrentItem))
+        {
+            UpdateMergeForCurrent();
+        }
     }
 
     private async Task LoadMergeInfoAsync(LightboxItem item, int version)
@@ -91,7 +193,11 @@ public sealed partial class LightboxViewModel
                 }
             }
 
-            MergeInfoRows.Add(new LightboxInfoRow("Quelle", external ? "anderes Programm · von der Serien-Erkennung zugeordnet" : "JPEG"));
+            MergeInfoRows.Add(new LightboxInfoRow("Quelle", external ? "anderes Programm · von der Serien-Erkennung zugeordnet" : MergeTexts.ResultSource(recipe)));
+            if (!external)
+            {
+                MergeInfoRows.Add(new LightboxInfoRow("Format", MergeTexts.ResultFormat(recipe))); // Stufe 3 Teil B: Format und Bit
+            }
             var missing = info.MissingSources;
             MergeInfoRows.Add(new LightboxInfoRow("Quellen", string.Create(de, $"{info.SourceCount:N0} · ")
                 + (missing == 0 ? "alle vorhanden" : string.Create(de, $"{missing:N0} nicht mehr in der Bibliothek"))));

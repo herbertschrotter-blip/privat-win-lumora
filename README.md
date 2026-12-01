@@ -537,8 +537,13 @@ neben dem ersten Einzelbild (`<erstes Bild>_panorama.jpg`) mit Rückgängig.
 - **RAW/DNG (seit 0.5.56):** DNG (z. B. Drohnen-Panorama-Ordner ohne JPEG) entwickelt Lumora selbst in 16 bit — gemeinsamer
   Weißabgleich und gemeinsame Belichtung der Serie, Kameraprofil, Objektivkorrektur; andere Rohformate liest die optionale
   Raw-Bilderweiterung (8 bit). Liegen JPEG und RAW eines Fotos vor, nimmt „Automatisch“ RAW nur, wenn alle Fotos ein unterstütztes DNG
-  haben. Lücken (2 : 1-Kugel, „Lücken füllen“) füllt bei geladenem Modell „Entfernen“ (LaMa) aus „Foto verbessern“ mit. Speichern als
-  TIFF 16 bit und die Größenwahl (voll, 16K, 8K) kommen mit Stufe 3 Teil B ins Fenster.
+  haben. Lücken (2 : 1-Kugel, „Lücken füllen“) füllt bei geladenem Modell „Entfernen“ (LaMa) aus „Foto verbessern“ mit.
+- **Quelle, Ausgabe, Größe (seit 0.5.57):** rechts oben im Fenster **Quelle** Automatisch / JPEG / RAW mit einem Satz, was gerechnet wird,
+  und Hinweisen (z. B. „über die Raw-Bilderweiterung (8 bit): verlustfrei JPEG-komprimiert“); ein Wechsel richtet neu aus. Darunter
+  **Ausgabe** JPEG oder **TIFF 16 bit** (volle Genauigkeit der RAW-Entwicklung, etwa 20-mal größer) und **Größe** Voll / 16K / 8K — was
+  der Arbeitsspeicher oder die Kantenlänge nicht zulässt, ist ausgegraut mit Grund und größter passender Größe. **Lücken mit LaMa füllen**
+  ist nur mit geladenem Modell wählbar. Das Fenster merkt sich Quelle, Ausgabe und Größe; die Vorauswahl steht auch unter Einstellungen ›
+  Zusammenfügen (dort auch, ob die Raw-Bilderweiterung vorhanden ist).
 - **Starten:** Fotos wählen, Rechtsklick „Bearbeiten ▸ n Fotos zusammenfügen…“ (Galerie, Listenansicht) oder
   **Zusammenfügen…** in der Aktionsleiste (ab 2 gewählten). Bei **einem** Foto (auch in der Lightbox, damit auch aus Alben und
   Storys) zeigt das Fenster die Zeit-Nachbarn (gleicher Ordner, gleiche Kamera, ± 2 min) — noch nicht angehakt. Fotos aus
@@ -558,11 +563,13 @@ neben dem ersten Einzelbild (`<erstes Bild>_panorama.jpg`) mit Rückgängig.
   und Im Explorer zeigen (versteckte Bibliothek: gesperrt). Übernommen werden Zeit, Ort samt Höhe, Kamera, die höchsten
   Sterne, Favorit und gemeinsame Tags; gestartet aus einem eigenen Album, kommt das Ergebnis auch dorthin.
 - **Danach:** Galerie-Marke **„Panorama · aus n Fotos“** (Klick: Ergebnis und Quellen in der Lightbox, Ergebnis zuerst);
-  Lightbox-Zeile „Zusammengefügt aus n Fotos · Quellen zeigen · Neu berechnen…“ und Info-Abschnitt „Zusammengefügt“;
-  Rechtsklick „Suchen ▸ Quellen“ bzw. „Suchen ▸ Zusammengefügtes Ergebnis“.
-- **Einstellungen › Zusammenfügen:** Farbe kräftiger, Kugel-Vorauswahl, Ablage (neben dem ersten Einzelbild oder im
-  Unterordner; Drohnen-Panorama-Ordner eine Ebene höher), Namenszusatz, JPEG-Qualität, Tags und Sterne/Favorit übernehmen,
-  Arbeitsspeicher und Rechen-Prozess. OpenCV rechnet in einem eigenen Prozess — stürzt er ab, läuft Lumora weiter.
+  Lightbox-Zeile „Zusammengefügt aus n Fotos · Quellen zeigen · Neu berechnen…“ und Info-Abschnitt „Zusammengefügt“ (seit 0.5.57 mit
+  Quelle RAW/JPEG und Format samt Bit); Rechtsklick „Suchen ▸ Quellen“ bzw. „Suchen ▸ Zusammengefügtes Ergebnis“. Hat die
+  Serien-Erkennung ein eigenes Bild fälschlich als Ergebnis einer Serie zugeordnet, löst **„Zuordnung lösen“** in der Lightbox-Zeile es
+  wieder — es wird nicht wieder zugeordnet.
+- **Einstellungen › Zusammenfügen:** Farbe kräftiger, Kugel-Vorauswahl, Vorauswahl Quelle / Format / Größe, Ablage (neben dem
+  ersten Einzelbild oder im Unterordner; Drohnen-Panorama-Ordner eine Ebene höher), Namenszusatz, JPEG-Qualität, Tags und
+  Sterne/Favorit übernehmen, Arbeitsspeicher, Rechen-Prozess und Raw-Bilderweiterung. OpenCV rechnet in einem eigenen Prozess — stürzt er ab, läuft Lumora weiter.
 - **OneDrive:** liegen Fotos nur online, fragt das Fenster: „Herunterladen und fortfahren“, „Ohne diese Fotos“ oder
   Abbrechen. In einer versteckten Bibliothek bleiben Zwischenstände und Ergebnis im Container.
 
@@ -577,10 +584,17 @@ Serienbilder, Fokusreihen, Intervalle) — Fotos nur in OneDrive zählen mit ihr
 - **Serie zeigen** (Titelkachel anklicken bzw. Doppelklick/Enter, Rechtsklick „Serie zeigen“): Bedingung „Serie: …“ und
   Serien-Leiste mit Gründen, **Ein-Klick** („Panorama 360° zusammenfügen“, Pfeil für andere Aufnahmearten), Alle auswählen,
   **Serie anpassen** (Auswahl herausnehmen bzw. wieder aufnehmen), **Keine Serie** (im Flyout unter „Verworfene“ wieder
-  herstellbar). Rechtsklick außerdem „Serie mit n Fotos zusammenfügen…“, „Zur Serie hinzufügen ▸“ und „Suchen ▸ Gleiche Serie“.
+  herstellbar). Rechtsklick außerdem „Serie mit n Fotos zusammenfügen…“, „Zur Serie hinzufügen ▸“ und „Suchen ▸ Gleiche Serie“ —
+  seit 0.5.57 auch in der Lightbox (Serie zusammenfügen, Serie zeigen, Keine Serie bzw. wieder).
+- **Probe-Vorschau (seit 0.5.57):** rechts in der Serien-Leiste einer Panorama-Serie ein Mini-Panorama aus den Vorschaubildern — ungefähr,
+  ohne Vorrang, nie aus den Originalen; „rechnet …“, das Bild, oder „geht nicht“ mit Grund (z. B. zu wenige Vorschaubilder im Cache) und
+  „Probe-Vorschau rechnen“.
+- **Eine Kachel je Serie** zeigt bei einer zusammengefügten Serie das Ergebnis als Titelkachel, wenn es im Ordner der Serie liegt
+  (seit 0.5.57). Arten und Zustand des Filters „Serien“ lassen sich als **intelligentes Album** speichern, eine einzelne Serie nicht.
 - **Stapel:** mehrere Serien ohne Einzelvorschau — die Prüfung vor dem Speichern läuft trotzdem; „nebenbei“ (halbe Kerne,
   weicht einer Vorschau mit Vorrang aus) oder „mit Vorrang“; ein Vorgang in der Aktivitäts-Anzeige mit Pause, Abbrechen,
-  „Ergebnisse zeigen“ und „Rückgängig“ für alle.
+  „Ergebnisse zeigen“ und „Rückgängig“ für alle. Der Dialog nennt, ob die Serien aus RAW gerechnet werden, und bietet Format (JPEG /
+  TIFF 16 bit) und Größe (Voll / 16K / 8K; seit 0.5.57).
 - **Quellen einklappen:** liegt ein Ergebnis im gezeigten Bereich, verschwinden seine Quellen aus der Galerie (über die
   Ergebnis-Marke und „Suchen ▸ Quellen“ erreichbar; der Filter „Serien“ zeigt sie immer). Neben einer Suche oder einem Tag-,
   Personen-, Kategorie-, Motiv- oder Ortsfilter bleiben die Quellen sichtbar — das Ergebnis muss den Filter nicht erfüllen.

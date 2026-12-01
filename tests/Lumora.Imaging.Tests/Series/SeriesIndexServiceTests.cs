@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.Messaging;
 using Microsoft.EntityFrameworkCore;
 using Lumora.Domain.Entities;
 using Lumora.Domain.Enums;
+using Lumora.Imaging.Merge;
 using Lumora.Imaging.Series;
 using Lumora.Services.Background;
 using Lumora.Services.Messaging;
@@ -614,12 +615,63 @@ public sealed class SeriesIndexServiceTests : IAsyncLifetime
         (after.FirstCapturedAt, after.LastCapturedAt).Should().Be((T0.AddMinutes(10).AddSeconds(2), T0.AddMinutes(10).AddSeconds(38)), "erstes und letztes Foto herausgenommen");
 
         await service.DismissAsync(online.Id);
-        var batch = new SeriesBatchMerge(service, null!, new SeriesSettingsStore(_fx.ContextFactory), null!);
+        var batch = new SeriesBatchMerge(service, new SettingsOnlyMerge(), new SeriesSettingsStore(_fx.ContextFactory), null!);
         var plan = await batch.PlanAsync([kugel.Id, zylinder.Id, online.Id]);
 
         plan.Series.Should().Be(1, "zusammengefügte und verworfene Serien zählen nicht mit");
         plan.Groups.Sum(g => g.Count).Should().Be(1);
         plan.Photos.Should().Be(19);
+        (plan.Source, plan.FromRaw, plan.Format, plan.Size).Should().Be((MergeSourceChoice.Auto, 0, MergeOutputFormat.Jpeg, MergeSize.Full), "JPEG-Serie, Vorauswahl aus den Einstellungen");
+    }
+
+    [Fact]
+    public async Task Geloestes_eigenes_Ergebnis_ist_wieder_ein_gewoehnliches_Foto_und_wird_nicht_wieder_zugeordnet()
+    {
+        using var index = Index();
+        await index.RunPassAsync();
+        var service = Service(index);
+        var kugel = await SeriesInAsync("Drohne/100_0001");
+        var export = (await _fx.FindFileAsync("x_000.jpg"))!;
+        (await service.GetAsync(kugel.Id))!.IsMerged.Should().BeTrue();
+        _changed.Clear();
+
+        (await service.DetachExternalResultAsync(export.Id)).Should().BeTrue();
+
+        (await service.GetAsync(kugel.Id))!.IsMerged.Should().BeFalse("die Serie ist sofort wieder offen");
+        _changed.Should().Contain(m => m.Kind == SeriesChangeKind.State && m.SeriesIds.Contains(kugel.Id));
+        await index.RedetectAsync();
+        var again = await index.RunPassAsync();
+        again.ExistingResults.Should().Be(0, "die gelöste Datei kommt nie wieder als vorhandenes Ergebnis");
+        await using var ctx = _fx.CreateContext();
+        var tomb = await ctx.MergedPhotos.AsNoTracking().SingleAsync();
+        (tomb.FileId, tomb.SeriesId, tomb.Tools).Should().Be((export.Id, (int?)null, Lumora.Services.Merge.MergedPhotoInfo.RejectedExternalTools));
+        (await ctx.MergedPhotoSources.CountAsync()).Should().Be(0);
+        (await service.GetAsync((await SeriesInAsync("Drohne/100_0001")).Id))!.IsMerged.Should().BeFalse();
+
+        // wieder ein gewöhnliches Foto: Stufe A der Erkennung sieht es wieder (nur die Suche nach vorhandenen Ergebnissen lässt es aus)
+        using var connection = _fx.ContextFactory.OpenSqliteConnection();
+        var exportFolder = Path.Combine(_fx.LibraryRoot, "Export");
+        SeriesCatalog.LoadPhotos(connection, await FolderIdAsync("Export"), exportFolder).Should().Contain(r => r.Photo.FileId == export.Id);
+    }
+
+    /// <summary>Merge-Dienst nur mit Einstellungen (der Stapel-Plan fragt Quelle, Format und Größe ab; ohne lesbare Dateien bleibt es JPEG).</summary>
+    private sealed class SettingsOnlyMerge : Lumora.Imaging.Merge.IMergeService
+    {
+        public Task<MergeAvailability> GetAvailabilityAsync(CancellationToken ct = default) => Task.FromResult(new MergeAvailability(false, "Test", null));
+
+        public Task<MergeAnalysis> AnalyzeAsync(IReadOnlyList<int> fileIds, CancellationToken ct = default)
+            => Task.FromResult(new MergeAnalysis([], [], 1, false, [], MergeMethod.Panorama, PanoramaProjection.Auto, [], 0, 0,
+                new MergeSourceSummary(MergeSourceChoice.Auto, MergeSourceChoice.Jpeg, fileIds.Count, 0, 0, fileIds.Count, new MergeNote("source:jpeg-only", "Nur JPEG"))));
+
+        public IMergePreviewSession OpenPreviewSession(MergeRequest request) => throw new NotSupportedException();
+
+        public Task<MergeSettings> LoadSettingsAsync(CancellationToken ct = default) => Task.FromResult(MergeSettings.Default);
+
+        public Task SaveSettingsAsync(MergeSettings settings, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task RememberColorBoostAsync(int percent, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task RememberSphereFormAsync(MergeSphereForm form, CancellationToken ct = default) => Task.CompletedTask;
     }
 
     /// <summary>Probe mit Haken vor dem Lesen (Fehler einspeisen, gleichzeitige Änderung auslösen).</summary>

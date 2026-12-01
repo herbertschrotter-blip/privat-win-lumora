@@ -185,6 +185,128 @@ public static class MergeTexts
 
     public static string SphereForm(MergeSphereForm form) => form == MergeSphereForm.Full ? "2 : 1 (Rundum-Bild)" : "Horizontstreifen";
 
+    // ------------------------------------------------------------------ Stufe 3 Teil B: Quelle, Format, Größe
+
+    /// <summary>Wahl der Quelle (Fenster, Einstellungen): „Automatisch“, „JPEG“, „RAW“.</summary>
+    public static string SourceChoice(MergeSourceChoice choice) => choice switch
+    {
+        MergeSourceChoice.Jpeg => "JPEG",
+        MergeSourceChoice.Raw => "RAW",
+        _ => "Automatisch",
+    };
+
+    /// <summary>Unterzeile der Quellen-Wahl.</summary>
+    public static string SourceChoiceHint(MergeSourceChoice choice) => choice switch
+    {
+        MergeSourceChoice.Jpeg => "die JPEG-Fassungen — wie die Kamera sie entwickelt hat",
+        MergeSourceChoice.Raw => "die RAW-Fassungen — DNG mit eigener 16-bit-Entwicklung",
+        _ => "RAW, wenn alle Fotos ein unterstütztes DNG haben, sonst JPEG",
+    };
+
+    /// <summary>Format des Ergebnisses: „JPEG“ bzw. „TIFF 16 bit“.</summary>
+    public static string Format(MergeOutputFormat format) => format == MergeOutputFormat.Tiff16 ? "TIFF 16 bit" : "JPEG";
+
+    /// <summary>Format samt Bittiefe der Datei: „JPEG · 8 bit“ bzw. „TIFF · 16 bit“.</summary>
+    public static string FormatWithBits(MergeOutputFormat format) => format == MergeOutputFormat.Tiff16 ? "TIFF · 16 bit" : "JPEG · 8 bit";
+
+    /// <summary>Unterzeile der Format-Wahl.</summary>
+    public static string FormatHint(MergeOutputFormat format) => format == MergeOutputFormat.Tiff16
+        ? "unkomprimiert, sRGB-Profil — volle Genauigkeit der RAW-Entwicklung, etwa 20-mal größer"
+        : "Qualität aus den Einstellungen (Standard 92) — klein, überall lesbar";
+
+    /// <summary>Größe: „Volle Auflösung“, „16K“, „8K“.</summary>
+    public static string Size(MergeSize size) => size switch
+    {
+        MergeSize.K16 => "16K",
+        MergeSize.K8 => "8K",
+        _ => "Volle Auflösung",
+    };
+
+    /// <summary>Unterzeile der Größe ohne Vorschau (Einstellungen, Stapel).</summary>
+    public static string SizeHint(MergeSize size) => size switch
+    {
+        MergeSize.K16 => string.Create(De, $"lange Kante höchstens {MergeLimits.K16Edge:N0} px"),
+        MergeSize.K8 => string.Create(De, $"lange Kante höchstens {MergeLimits.K8Edge:N0} px"),
+        _ => "so groß, wie die Fotos es hergeben (Standard)",
+    };
+
+    /// <summary>Leseweg einer Quelle: „DNG · eigene 16-bit-Entwicklung“, „Raw-Bilderweiterung · 8 bit“, „JPEG“.</summary>
+    public static string Decode(MergeSourceDecode decode) => decode switch
+    {
+        MergeSourceDecode.Dng16 => "DNG · eigene 16-bit-Entwicklung",
+        MergeSourceDecode.RawCodec8 => "Raw-Bilderweiterung · 8 bit",
+        _ => "JPEG",
+    };
+
+    /// <summary>
+    /// Warum ein DNG nicht selbst entwickelt wird (Code aus <c>DngHeader.Unsupported</c> bzw. „raw-format“) als kurzer Satzteil —
+    /// „verlustfrei JPEG-komprimiert“, „anderes Rohformat“.
+    /// </summary>
+    public static string RawReason(string? code)
+    {
+        if (string.IsNullOrEmpty(code))
+        {
+            return "Variante wird nicht unterstützt";
+        }
+
+        var name = code.Split(':')[0];
+        var value = code.Contains(':', StringComparison.Ordinal) ? code[(code.IndexOf(':') + 1)..] : string.Empty;
+        return name switch
+        {
+            "compression" when value == "7" => "verlustfrei JPEG-komprimiert (Handy, Adobe-Konverter)",
+            "compression" when value == "34892" => "verlustbehaftet komprimiert",
+            "compression" => "komprimiert (Verfahren " + value + ")",
+            "linear-raw" => "schon entmosaikt (Linear-DNG)",
+            "bits" => "gepackte " + value + "-bit-Daten",
+            "cfa" => "Farbmuster nicht 2 × 2",
+            "planar" => "Farben in getrennten Ebenen",
+            "no-color" => "ohne Farbmatrix",
+            "no-white" => "ohne Weißpunkt",
+            "no-raw" => "ohne Rohbild",
+            "header" => "Kopf nicht lesbar",
+            "raw-format" => "anderes Rohformat (kein DNG)",
+            _ => "Variante wird nicht unterstützt",
+        };
+    }
+
+    /// <summary>Lightbox und Fertig-Ansicht: Quelle des Ergebnisses aus dem Rezept („RAW · 26 DNG, eigene 16-bit-Entwicklung“, „JPEG“).</summary>
+    public static string ResultSource(MergeRecipe? recipe)
+    {
+        if (recipe is null)
+        {
+            return "JPEG";
+        }
+
+        if (recipe.RawSources > 0)
+        {
+            var de = De;
+            // Rezepte aus 0.5.57 vor DngSources: mit Entwicklung zählen alle RAW als DNG
+            var dng = recipe.DngSources > 0 || recipe.Development is null ? recipe.DngSources : recipe.RawSources;
+            var codec = recipe.RawSources - dng;
+            static string Photos(int n) => n == 1 ? "Foto" : "Fotos";
+            return codec == 0 ? string.Create(de, $"RAW · {dng:N0} {Photos(dng)} als DNG, eigene 16-bit-Entwicklung")
+                : dng == 0 ? string.Create(de, $"RAW · {codec:N0} {Photos(codec)} über die Raw-Bilderweiterung (8 bit)")
+                : string.Create(de, $"RAW · {dng:N0} DNG mit eigener 16-bit-Entwicklung, {codec:N0} über die Raw-Bilderweiterung (8 bit)");
+        }
+
+        return recipe.Development is not null ? "RAW (DNG, eigene 16-bit-Entwicklung)" : "JPEG";
+    }
+
+    /// <summary>Format und Bit des Ergebnisses aus dem Rezept: „TIFF · 16 bit“, „JPEG · 8 bit (gerechnet mit 16 bit)“.</summary>
+    public static string ResultFormat(MergeRecipe? recipe)
+    {
+        var format = recipe?.Format ?? MergeOutputFormat.Jpeg;
+        var chain = recipe is null ? 8 : recipe.Bits > 0 ? recipe.Bits : recipe.Development is not null ? 16 : 8;
+        return FormatWithBits(format) + (format == MergeOutputFormat.Jpeg && chain == 16 ? " (gerechnet mit 16 bit)" : string.Empty)
+               + (format == MergeOutputFormat.Tiff16 && chain == 8 ? " (gerechnet mit 8 bit)" : string.Empty);
+    }
+
+    /// <summary>„Mit Hugin rechnen“ (Abnahme Nr. 2) kommt mit Stufe 3 Teil C.</summary>
+    public const string HuginLater = "Mit Hugin rechnen · kommt später";
+
+    /// <summary>Wo das Modell für „Lücken mit LaMa füllen“ geladen wird.</summary>
+    public const string InpaintModelMissing = "Modell „Entfernen“ (LaMa) nicht geladen — unter Einstellungen › Modelle & Daten laden; bis dahin füllt OpenCV.";
+
     /// <summary>„Farbe kräftiger“: „aus“ bei 0, sonst Prozent (100 = Standard).</summary>
     public static string ColorBoost(int percent)
         => percent <= MergeLimits.ColorBoostOff ? "aus" : percent == MergeLimits.ColorBoostDefault ? "100 % (Standard)" : string.Create(De, $"{percent} %");

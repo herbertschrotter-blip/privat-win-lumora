@@ -47,6 +47,12 @@ public sealed partial class GalleryViewModel
             r.RunOnUi(() => r.RefreshMergeMarksAsync());
             r.OnMergeSavedForSeries(); // Serien: „zusammengefügt“ ist abgeleitet (GalleryViewModel.Series.cs, Teil B)
         });
+        // Zuordnung eines eigenen Ergebnisses gelöst (Stufe 3 Teil B): Ergebnis-Marke weg, Serie wieder offen
+        _messenger.Register<GalleryViewModel, MergeResultDetachedMessage>(this, static (r, _) =>
+        {
+            r.RunOnUi(() => r.RefreshMergeMarksAsync());
+            r.OnMergeSavedForSeries();
+        });
     }
 
     private void OnSelectionChangedForMerge()

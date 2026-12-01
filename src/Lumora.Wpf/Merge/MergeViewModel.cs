@@ -181,7 +181,7 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty] private string _sourceSummary = string.Empty;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSetup), nameof(IsSaving), nameof(IsDone), nameof(OptionsEnabled))]
+    [NotifyPropertyChangedFor(nameof(IsSetup), nameof(IsSaving), nameof(IsDone), nameof(OptionsEnabled), nameof(CanUseInpaint))]
     [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(DiscardCommand))]
     private MergePhase _phase;
 
@@ -196,7 +196,7 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>Gesperrt (gemischte Bibliotheken, OpenCV fehlt).</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(OptionsEnabled))]
+    [NotifyPropertyChangedFor(nameof(OptionsEnabled), nameof(CanUseInpaint))]
     [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
     private bool _isLocked;
 
@@ -368,7 +368,14 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
 
             _settings = await _service.LoadSettingsAsync(_life.Token).ConfigureAwait(true);
             ApplyStartOptions();
-            var analysis = await _service.AnalyzeAsync(_start.FileIds, _life.Token).ConfigureAwait(true);
+            _ = CheckInpaintAsync(); // Stufe 3: „Lücken mit LaMa füllen“ nur mit geladenem Modell
+            var version = ++_analysisVersion;
+            var analysis = await _service.AnalyzeAsync(_start.FileIds, _source, _life.Token).ConfigureAwait(true);
+            if (version != _analysisVersion)
+            {
+                return; // inzwischen andere Quelle gewählt — deren Analyse gilt
+            }
+
             _analysis = analysis;
             FillSources(analysis);
             UpdateMethods(analysis);
@@ -416,6 +423,11 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
             SelectProjection(o?.Projection ?? PanoramaProjection.Auto);
             CopyTags = _settings.CopyCommonTags;
             CopyRating = _settings.CopyRating;
+            // Stufe 3: Quelle, Format und Größe — zuletzt gewählt bzw. Einstellungen › Zusammenfügen
+            _source = o?.Source ?? _settings.Source;
+            NotifySource();
+            Format = _start.Format ?? _settings.Format;
+            _wantedSize = _start.Size ?? _settings.Size;
         }
         finally
         {
@@ -438,7 +450,10 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    private void FillSources(MergeAnalysis analysis)
+    private void FillSources(MergeAnalysis analysis) => FillSources(analysis, null);
+
+    /// <summary>Filmstreifen aus der Analyse; <paramref name="isChecked"/> (Wechsel der Quelle) bestimmt die Haken je Foto neu.</summary>
+    private void FillSources(MergeAnalysis analysis, Func<MergeSourceItem, bool>? isChecked)
     {
         _suppress = true;
         try
@@ -462,7 +477,19 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
                     State = info.State,
                     CapturedAt = info.CapturedAt,
                     Mark = info.ReplacesRawFileId is not null ? "statt RAW" : MergeTexts.SourceState(info.State),
+                    PhotoFileIds = new[] { (int?)info.FileId, info.RawFileId, info.JpegFileId, info.ReplacesRawFileId }.Where(i => i is not null).Select(i => i!.Value).Distinct().ToList(),
+                    Decode = info.Decode,
                 };
+                if (isChecked is not null)
+                {
+                    item.IsChecked = usable && isChecked(item);
+                }
+
+                if (info.IsUsable && info.Decode != MergeSourceDecode.Standard && item.Mark.Length == 0)
+                {
+                    item.Mark = info.Decode == MergeSourceDecode.Dng16 ? "DNG 16 bit" : "RAW 8 bit";
+                }
+
                 item.Label = single && !neighbor ? "gestartet"
                     : single && reference is { } r && info.CapturedAt is { } t ? Offset(t - r)
                     : info.CapturedAt is { } c ? c.ToString("HH:mm:ss", De) : string.Empty;
@@ -667,10 +694,13 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
     private void ShowAnalysisNotes(MergeAnalysis analysis)
     {
         Notes.Clear();
-        foreach (var note in analysis.Notes.Where(n => !n.Code.StartsWith("online-only", StringComparison.Ordinal) && n.Code != "mixed-libraries"))
+        // Hinweise zu RAW stehen rechts unter „Quelle“ (Stufe 3 Teil B)
+        foreach (var note in analysis.Notes.Where(n => !n.Code.StartsWith("online-only", StringComparison.Ordinal) && n.Code != "mixed-libraries" && !IsSourceNote(n.Code)))
         {
             Notes.Add(new MergeNoteItem(note.Text, MergeNoteKind.Info));
         }
+
+        UpdateSourceInfo(analysis);
     }
 
     private void Lock(string reason)
@@ -725,7 +755,7 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
     // ------------------------------------------------------------------ Vorschau
 
     /// <summary>Optionen aus der Oberfläche.</summary>
-    public MergeOptions CurrentOptions => new(SelectedProjection, SphereForm, Crop, Exposure, ColorBoost: ColorBoost);
+    public MergeOptions CurrentOptions => new(SelectedProjection, SphereForm, Crop, Exposure, ColorBoost: ColorBoost, Source: _source);
 
     /// <summary>Neue Vorschau-Sitzung (Auswahl geändert bzw. Start): richtet neu aus.</summary>
     internal async Task RestartPreviewAsync()
@@ -1065,7 +1095,10 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
         var mp = preview.Width * (double)preview.Height / 1e6;
         StageLabel = string.Create(De, $"{MergeTexts.Projection(preview.Projection)}{(SelectedProjection == PanoramaProjection.Auto ? " (automatisch)" : string.Empty)}")
                      + (preview.Projection == PanoramaProjection.Spherical360 ? " · " + MergeTexts.SphereForm(preview.SphereForm) : string.Empty)
-                     + string.Create(De, $" · Vorschau {mp:0.0} MP · {preview.Elapsed.TotalSeconds:0.0} s");
+                     + string.Create(De, $" · Vorschau {mp:0.0} MP · {preview.Elapsed.TotalSeconds:0.0} s")
+                     + (preview.RenderBits == 16 ? " · speichert mit 16 bit (RAW)" : string.Empty);
+        UpdateSourceReports();
+        NotifyInpaint();
 
         // Marken der Quellen: „nicht eingebunden“
         var dropped = preview.DroppedFileIds.ToHashSet();
@@ -1096,12 +1129,15 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
         SaveCommand.NotifyCanExecuteChanged();
     }
 
-    /// <summary>Schätzung (Dauer, Größe, Speicher) und Größenstufen; volle Auflösung Standard, sonst größte passende Stufe (Abnahme Nr. 11).</summary>
+    /// <summary>
+    /// Schätzung (Dauer, Größe, Speicher) und Größen Voll / 16K / 8K (Stufe 3 Teil B) für das gewählte Format; volle Auflösung Standard,
+    /// nicht Machbares ausgegraut mit Grund und Zahl (Abnahme Nr. 11).
+    /// </summary>
     private void UpdateEstimate()
     {
-        Sizes.Clear();
         if (_session is null || Preview is null)
         {
+            Sizes.Clear();
             EstimateText = string.Empty;
             EstimateDetail = string.Empty;
             return;
@@ -1110,30 +1146,41 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
         MergeEstimate e;
         try
         {
-            e = _session.Estimate();
+            e = _session.Estimate(Format, _wantedSize);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
         {
             return;
         }
 
-        var p = Preview;
-        var full = string.Create(De, $"{p.FullWidth:N0} × {p.FullHeight:N0} · {MergeTexts.Megapixels(p.FullWidth, p.FullHeight)}");
-        if (e.Scale >= 0.999)
+        ApplySizes(e);
+        UpdateEstimateText(e.Size == SelectedSize ? e : null);
+    }
+
+    /// <summary>Text der Schätzung für Format und gewählte Größe (ohne die Größenliste neu zu bauen).</summary>
+    private void UpdateEstimateText(MergeEstimate? known = null)
+    {
+        if (_session is null || Preview is null)
         {
-            Sizes.Add(new MergeSizeItem("Volle Auflösung", full, true, true));
-        }
-        else
-        {
-            Sizes.Add(new MergeSizeItem("Volle Auflösung", full + " — " + (e.Reduction?.Text ?? "geht nicht"), false, false));
-            Sizes.Add(new MergeSizeItem(string.Create(De, $"Größte passende · {Math.Round(e.Scale * 100):0} %"),
-                string.Create(De, $"{e.Width:N0} × {e.Height:N0} · {MergeTexts.Megapixels(e.Width, e.Height)}"), true, true));
+            return;
         }
 
-        EstimateText = string.Create(De, $"{MergeTexts.Duration(e.Duration)} mit Vorrang · {e.Width:N0} × {e.Height:N0} · {MergeTexts.Megapixels(e.Width, e.Height)} · {MergeTexts.Bytes(e.DiskBytes)}");
-        EstimateDetail = e.AvailableBytes > 0
+        MergeEstimate e;
+        try
+        {
+            e = known ?? _session.Estimate(Format, SelectedSize);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+        {
+            return;
+        }
+
+        EstimateText = string.Create(De, $"{MergeTexts.Duration(e.Duration)} mit Vorrang · {MergeTexts.Format(e.Format)} · {e.Width:N0} × {e.Height:N0} · {MergeTexts.Megapixels(e.Width, e.Height)} · {MergeTexts.Bytes(e.DiskBytes)}");
+        EstimateDetail = (e.AvailableBytes > 0
             ? $"Arbeitsspeicher {MergeTexts.Bytes(e.PeakBytes)} von {MergeTexts.Bytes(e.AvailableBytes)} frei"
-            : $"Arbeitsspeicher {MergeTexts.Bytes(e.PeakBytes)}";
+            : $"Arbeitsspeicher {MergeTexts.Bytes(e.PeakBytes)}")
+            + (e.Bits == 16 ? " · Rechenkette 16 bit" : string.Empty)
+            + (e.Reduction is { } r && e.Scale < 0.999 ? " · " + r.Text : string.Empty);
     }
 
     /// <summary>Bild ohne Dateisperre laden (die Sitzung löscht ältere Vorschauen).</summary>
@@ -1165,7 +1212,7 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
     private void UpdateTarget()
     {
         var first = Sources.FirstOrDefault(s => s.IsChecked && s.IsUsable) ?? Sources.FirstOrDefault();
-        TargetName = first is null ? string.Empty : Path.GetFileNameWithoutExtension(first.Name) + MergeNaming.CleanSuffix(_settings.PanoramaSuffix) + ".jpg";
+        TargetName = first is null ? string.Empty : Path.GetFileNameWithoutExtension(first.Name) + MergeNaming.CleanSuffix(_settings.PanoramaSuffix) + FileExtension(Format);
         PlaceText = _settings.Location == MergeSaveLocation.Subfolder
             ? $"im Unterordner „{MergeNaming.CleanFolderName(_settings.SubfolderName)}“ neben dem ersten Einzelbild"
             : _settings.DroneFolderOneUp ? "neben dem ersten Einzelbild (Drohnen-Ordner: eine Ebene höher)" : "neben dem ersten Einzelbild";
@@ -1197,11 +1244,16 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
         SelectedProjection = projection;
     }
 
-    partial void OnSelectedProjectionChanged(PanoramaProjection value) => RequestUpdate();
+    partial void OnSelectedProjectionChanged(PanoramaProjection value)
+    {
+        RequestUpdate();
+        NotifyInpaint();
+    }
 
     partial void OnSphereFormChanged(MergeSphereForm value)
     {
         RequestUpdate();
+        NotifyInpaint();
         if (!_suppress && _loaded)
         {
             // zuletzt gewählte Form vorausgewählt (Abnahme Nr. 4) — nur dieser Schlüssel, nie die übrigen Einstellungen (0.5.48)
@@ -1209,7 +1261,11 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    partial void OnCropChanged(MergeCrop value) => RequestUpdate();
+    partial void OnCropChanged(MergeCrop value)
+    {
+        RequestUpdate();
+        NotifyInpaint();
+    }
 
     partial void OnExposureChanged(bool value) => RequestUpdate();
 

@@ -50,6 +50,12 @@ public interface IMergeService
         => Task.CompletedTask;
 
     /// <summary>
+    /// „Lücken mit LaMa füllen“ (Stufe 3 Teil B): ist das Modell „Entfernen“ aus „Foto verbessern“ geladen? Ohne Modell füllt der
+    /// Hilfsprozess mit OpenCV; nichts wird heruntergeladen.
+    /// </summary>
+    Task<bool> IsInpaintModelReadyAsync(CancellationToken ct = default) => Task.FromResult(false);
+
+    /// <summary>
     /// true, solange ein Speichern läuft — auch nach „Im Hintergrund weiterrechnen“ ohne Fenster. Ende der Katalog-Sitzung,
     /// Zusperren und Beenden warten darauf bzw. fragen „Warten / Abbrechen und …“ (0.5.48).
     /// </summary>

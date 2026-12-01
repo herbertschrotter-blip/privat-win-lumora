@@ -13,11 +13,16 @@ namespace Lumora.Imaging.Series;
 /// <param name="Background">„Nebenbei“ (halbe Kerne, Hintergrund läuft weiter) — Standard ab <see cref="SeriesSettings.StackBackgroundFrom"/> Serien — oder „Mit Vorrang“.</param>
 /// <param name="Projections">Aufnahmeart je Serie (umgestellt im Dialog); fehlt eine, gilt der Vorschlag.</param>
 /// <param name="AllowOnlineOnlyDownload">Fotos nur in OneDrive herunterladen (Rückfrage im Dialog); sonst bleiben sie draußen.</param>
+/// <param name="Format">JPEG oder TIFF 16 bit (Stufe 3 Teil B, Dialog); null = Einstellung <c>merge.format</c>.</param>
+/// <param name="Size">Voll, 16K, 8K (Stufe 3 Teil B, Dialog); null = Einstellung <c>merge.size</c>. Reicht der Speicher nicht, nimmt jedes
+/// Ergebnis die größte passende Stufe (Hinweis „size-reduced“).</param>
 public sealed record SeriesBatchRequest(
     IReadOnlyList<int> SeriesIds,
     bool Background = true,
     IReadOnlyDictionary<int, PanoramaProjection>? Projections = null,
-    bool AllowOnlineOnlyDownload = false);
+    bool AllowOnlineOnlyDownload = false,
+    MergeOutputFormat? Format = null,
+    MergeSize? Size = null);
 
 /// <summary>Eine Gruppe im Stapel-Dialog („48 Panoramen · Kugel 360°“).</summary>
 /// <param name="SeriesIds">Serien der Gruppe (der Dialog stellt die Aufnahmeart je Gruppe um, Teil B 0.5.53).</param>
@@ -28,6 +33,12 @@ public sealed record SeriesBatchGroup(MergeMethod Method, PanoramaProjection? Pr
 
 /// <summary>Vorschau des Stapel-Dialogs: Gruppen, Fotos, OneDrive, grobe Dauer, Vorschlag „nebenbei“.</summary>
 /// <param name="NotBuilt">Serien, deren Verfahren noch nicht gebaut ist (werden übersprungen).</param>
+/// <param name="Source">Quelle aus den Einstellungen (<c>merge.source</c>), mit der der Stapel rechnet (Stufe 3 Teil B).</param>
+/// <param name="FromRaw">Serien, die mit dieser Quelle aus RAW gerechnet werden (Analyse wie im Fenster).</param>
+/// <param name="FromDng16">Davon ganz als DNG mit eigener 16-bit-Entwicklung (die übrigen ganz oder teils über die Raw-Bilderweiterung).</param>
+/// <param name="Format">Format aus den Einstellungen (Vorauswahl im Dialog).</param>
+/// <param name="Size">Größe aus den Einstellungen (Vorauswahl im Dialog).</param>
+/// <param name="FromRawPhotos">Fotos der Serien aus RAW (Lesen und Entwickeln dauert länger — Zeitschätzung des Dialogs).</param>
 public sealed record SeriesBatchPlan(
     int Series,
     IReadOnlyList<SeriesBatchGroup> Groups,
@@ -35,7 +46,13 @@ public sealed record SeriesBatchPlan(
     int OnlineOnlyPhotos,
     int NotBuilt,
     bool SuggestBackground,
-    TimeSpan EstimatedDuration);
+    TimeSpan EstimatedDuration,
+    MergeSourceChoice Source = MergeSourceChoice.Auto,
+    int FromRaw = 0,
+    int FromDng16 = 0,
+    MergeOutputFormat Format = MergeOutputFormat.Jpeg,
+    MergeSize Size = MergeSize.Full,
+    int FromRawPhotos = 0);
 
 /// <summary>Ein gespeichertes Ergebnis des Stapels (eigener Batch).</summary>
 public sealed record SeriesBatchSaved(int SeriesId, int ResultFileId, int BatchId);
@@ -114,8 +131,9 @@ public sealed class SeriesBatchMerge(
     {
         ArgumentNullException.ThrowIfNull(seriesIds);
         var config = await settings.LoadAsync(ct).ConfigureAwait(false);
+        var mergeSettings = await merge.LoadSettingsAsync(ct).ConfigureAwait(false);
         var groups = new Dictionary<(MergeMethod, PanoramaProjection?), List<int>>();
-        int photos = 0, online = 0, notBuilt = 0, count = 0;
+        int photos = 0, online = 0, notBuilt = 0, count = 0, fromRaw = 0, fromDng = 0, rawPhotos = 0;
         foreach (var id in seriesIds.Distinct())
         {
             var s = await series.GetAsync(id, ct).ConfigureAwait(false);
@@ -140,12 +158,31 @@ public sealed class SeriesBatchMerge(
             members.Add(s.Id);
             photos += s.ItemCount;
             online += s.OnlineOnlyCount;
+
+            // Stufe 3 Teil B: aus RAW? — dieselbe Analyse wie im Fenster (nur Katalog und Dateiköpfe lokaler DNG, nie ein Download); eine
+            // nicht lesbare Serie zählt nur nicht mit — der Lauf prüft sie ohnehin neu
+            try
+            {
+                // aus RAW, sobald eine lesbare Quelle als RAW gelesen wird — auch unter „JPEG“, wenn ein Foto nur als RAW vorliegt
+                if (await series.CreateMergeRequestAsync(s.Id, false, ct).ConfigureAwait(false) is { } request
+                    && (await merge.AnalyzeAsync(request.FileIds, mergeSettings.Source, ct).ConfigureAwait(false)).Sources.Where(x => x.IsUsable || x.State == MergeSourceState.OnlineOnly).ToList() is { Count: > 0 } usable
+                    && usable.Any(x => x.IsRaw))
+                {
+                    fromRaw++;
+                    rawPhotos += s.ItemCount;
+                    fromDng += usable.All(x => x.Decode == MergeSourceDecode.Dng16) ? 1 : 0;
+                }
+            }
+            catch (Exception ex) when (ex is MergeException or IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                _logger.LogDebug("Zusammenfügen (Stapel): Quelle der Serie {Series} nicht geprüft ({Error})", s.Id, ex.GetType().Name);
+            }
         }
 
         var background = count - notBuilt >= config.StackBackgroundFrom; // nur Serien, die wirklich zusammengefügt werden
         var duration = TimeSpan.FromSeconds(PerPhoto.TotalSeconds * photos * (background ? 2 : 1));
         return new SeriesBatchPlan(count, groups.Select(g => new SeriesBatchGroup(g.Key.Item1, g.Key.Item2, g.Value.Count, g.Value)).OrderByDescending(g => g.Count).ToList(),
-            photos, online, notBuilt, background, duration);
+            photos, online, notBuilt, background, duration, mergeSettings.Source, fromRaw, fromDng, mergeSettings.Format, mergeSettings.Size, rawPhotos);
     }
 
     public async Task<SeriesBatchResult> RunAsync(SeriesBatchRequest request, IProgress<SeriesBatchProgress>? progress = null, CancellationToken ct = default)
@@ -280,7 +317,7 @@ public sealed class SeriesBatchMerge(
                 return (null, new SeriesBatchSkipped(seriesId, "check-failed", string.Join(" ", preview.Quality.Problems.Select(p => p.Text))));
             }
 
-            var result = await session.SaveAsync(null, ct).ConfigureAwait(false);
+            var result = await session.SaveAsync(request.Format is null && request.Size is null ? null : new MergeSaveOptions(Format: request.Format, Size: request.Size), ct).ConfigureAwait(false);
             return result.Success
                 ? (new SeriesBatchSaved(seriesId, result.ResultFileId, result.BatchId), null)
                 : (null, new SeriesBatchSkipped(seriesId, "check-failed", result.Error ?? "Nicht gespeichert."));

@@ -49,6 +49,45 @@
                     <RadioButton GroupName="MergeSphere" Content="Horizontstreifen (wie die bisherigen Photoshop-Panoramen)" IsChecked="{Binding SphereBand}" />
                     <RadioButton GroupName="MergeSphere" Margin="0,4,0,0" Content="2 : 1 · Rundum-Bild mit gefülltem Zenit/Nadir (für 360°-Betrachter)" IsChecked="{Binding SphereFull}" />
                     <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" Text="Im Fenster jedes Mal wählbar; die letzte Wahl gilt als Vorauswahl." />
+
+                    <!-- Stufe 3 Teil B: Vorauswahl Quelle, Format, Größe (das Fenster merkt sich die letzte Wahl) -->
+                    <TextBlock Style="{StaticResource Label}" Margin="0,14,0,4" Text="Quelle bei Fotos mit RAW und JPEG" />
+                    <StackPanel AutomationProperties.AutomationId="SettingsMergeSource" AutomationProperties.Name="Quelle">
+                        <RadioButton GroupName="MergeSource" IsChecked="{Binding SourceAuto}" AutomationProperties.Name="Quelle automatisch">
+                            <TextBlock><Run Text="Automatisch" /><Run Text=" — " /><Run Text="{Binding SourceAutoHint, Mode=OneTime}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></TextBlock>
+                        </RadioButton>
+                        <RadioButton GroupName="MergeSource" Margin="0,4,0,0" IsChecked="{Binding SourceJpeg}" AutomationProperties.Name="Quelle JPEG">
+                            <TextBlock><Run Text="JPEG" /><Run Text=" — " /><Run Text="{Binding SourceJpegHint, Mode=OneTime}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></TextBlock>
+                        </RadioButton>
+                        <RadioButton GroupName="MergeSource" Margin="0,4,0,0" IsChecked="{Binding SourceRaw}" AutomationProperties.Name="Quelle RAW">
+                            <TextBlock><Run Text="RAW" /><Run Text=" — " /><Run Text="{Binding SourceRawHint, Mode=OneTime}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></TextBlock>
+                        </RadioButton>
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" Text="Ein RAW und sein JPEG im selben Ordner mit gleichem Namen sind ein Foto. Ein RAW ohne JPEG wird immer als RAW gelesen." />
+
+                    <TextBlock Style="{StaticResource Label}" Margin="0,14,0,4" Text="Format" />
+                    <StackPanel AutomationProperties.AutomationId="SettingsMergeFormat" AutomationProperties.Name="Format">
+                        <RadioButton GroupName="MergeFormat" IsChecked="{Binding FormatJpeg}" AutomationProperties.Name="Format JPEG">
+                            <TextBlock><Run Text="JPEG" /><Run Text=" — " /><Run Text="{Binding JpegHint, Mode=OneTime}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></TextBlock>
+                        </RadioButton>
+                        <RadioButton GroupName="MergeFormat" Margin="0,4,0,0" IsChecked="{Binding FormatTiff}" AutomationProperties.Name="Format TIFF 16 bit">
+                            <TextBlock><Run Text="TIFF 16 bit" /><Run Text=" — " /><Run Text="{Binding TiffHint, Mode=OneTime}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></TextBlock>
+                        </RadioButton>
+                    </StackPanel>
+
+                    <TextBlock Style="{StaticResource Label}" Margin="0,14,0,4" Text="Größe" />
+                    <StackPanel AutomationProperties.AutomationId="SettingsMergeSize" AutomationProperties.Name="Größe">
+                        <RadioButton GroupName="MergeSize" IsChecked="{Binding SizeFull}" AutomationProperties.Name="Größe volle Auflösung">
+                            <TextBlock><Run Text="Volle Auflösung" /><Run Text=" — " /><Run Text="{Binding SizeFullHint, Mode=OneTime}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></TextBlock>
+                        </RadioButton>
+                        <RadioButton GroupName="MergeSize" Margin="0,4,0,0" IsChecked="{Binding SizeK16}" AutomationProperties.Name="Größe 16K">
+                            <TextBlock><Run Text="16K" /><Run Text=" — " /><Run Text="{Binding SizeK16Hint, Mode=OneTime}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></TextBlock>
+                        </RadioButton>
+                        <RadioButton GroupName="MergeSize" Margin="0,4,0,0" IsChecked="{Binding SizeK8}" AutomationProperties.Name="Größe 8K">
+                            <TextBlock><Run Text="8K" /><Run Text=" — " /><Run Text="{Binding SizeK8Hint, Mode=OneTime}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></TextBlock>
+                        </RadioButton>
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" Text="Vorauswahl für Fenster und Stapel; das Fenster merkt sich die zuletzt gewählte Quelle, das Format und die Größe. Geht eine Stufe nicht (Arbeitsspeicher, Kantenlänge), zeigt das Fenster sie ausgegraut und nimmt die größte passende." />
                 </StackPanel>
             </Border>
 
@@ -183,7 +222,7 @@
                         <ui:SymbolIcon Symbol="Ruler24" FontSize="16" Margin="0,0,8,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                         <ui:TextBlock Style="{StaticResource SectionTitle}" Margin="0" Text="Größe und Rechnen" />
                     </StackPanel>
-                    <TextBlock Style="{StaticResource ValueText}" Text="Volle Auflösung (Standard)" />
+                    <TextBlock Style="{StaticResource ValueText}" Text="Arbeitsspeicher" />
                     <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" Text="{Binding MemoryText}" AutomationProperties.AutomationId="SettingsMergeMemory" />
                     <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0"
                                Text="Vorrang nur, solange das Fenster eine Vorschau rechnet oder speichert (danach 2 s Nachlauf). Ein offenes Fenster, das nichts rechnet, hält den Hintergrund nicht an." />
@@ -197,6 +236,18 @@
                             <TextBlock Style="{StaticResource Hint}" Text="{Binding ToolDetail}" />
                         </StackPanel>
                         <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding ToolState}" AutomationProperties.AutomationId="SettingsMergeTool" />
+                    </Grid>
+                    <!-- Raw-Bilderweiterung (Stufe 3 Teil B) -->
+                    <Grid Margin="0,10,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource ValueText}" Text="Raw-Bilderweiterung (Windows)" />
+                            <TextBlock Style="{StaticResource Hint}" Text="{Binding RawCodecDetail}" TextWrapping="Wrap" AutomationProperties.AutomationId="SettingsMergeRawCodecDetail" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding RawCodecState}" AutomationProperties.AutomationId="SettingsMergeRawCodec" />
                     </Grid>
                     <!-- Stapel nebenbei ab n Serien (ADR-0078 Punkt 17 „Rechnen“, Teil B 0.5.53) -->
                     <Grid Margin="0,12,0,0" Visibility="{Binding HasSeries, Converter={StaticResource BoolToVis}}">
@@ -220,7 +271,7 @@
                 <StackPanel>
                     <ui:TextBlock Style="{StaticResource SectionTitle}" Text="Kommt später" />
                     <TextBlock Style="{StaticResource Hint}"
-                               Text="RAW/DNG, TIFF 16 bit, Größenwahl und Hugin (Stufe 3) · weitere Verfahren — Belichtungsreihe, Entrauschen, Leute entfernen, Langzeit, Fokus-Stapel, Zeitraffer, Gruppenfoto — und Hochskalieren danach (Stufen 4–6)." />
+                               Text="Mit Hugin rechnen (Stufe 3 Teil C) · weitere Verfahren — Belichtungsreihe, Entrauschen, Leute entfernen, Langzeit, Fokus-Stapel, Zeitraffer, Gruppenfoto — und Hochskalieren danach (Stufen 4–6)." />
                 </StackPanel>
             </Border>
         </StackPanel>

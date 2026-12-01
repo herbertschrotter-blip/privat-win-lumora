@@ -65,8 +65,9 @@ public sealed partial class SeriesBatchGroupRow : ObservableObject
 /// <summary>
 /// Dialog „48 Panoramen zusammenfügen“ (ADR-0078 Punkt 12, Mockup 28 Ansicht 12, Abnahme Nr. 16; Teil B 0.5.53): Anzahl, Verfahren
 /// und Aufnahmeart je Gruppe (aus dem Vorschlag, umstellbar), Zeit- und Fotozahl-Schätzung, Hinweis „ohne Einzelvorschau“, Fotos nur
-/// in OneDrive (herunterladen ja/nein — nie ohne Haken), „Nebenbei“ (Standard ab n Serien) oder „Mit Vorrang“. Liefert den Auftrag;
-/// den Lauf startet der Aufrufer (ein Vorgang in der Aktivitäts-Anzeige).
+/// in OneDrive (herunterladen ja/nein — nie ohne Haken), „Nebenbei“ (Standard ab n Serien) oder „Mit Vorrang“. Stufe 3 Teil B: ob die Serien aus
+/// RAW gerechnet werden (Quelle aus den Einstellungen, gleiche Analyse wie im Fenster), Format JPEG / TIFF 16 bit und Größe Voll / 16K / 8K
+/// (Vorauswahl aus den Einstellungen). Liefert den Auftrag; den Lauf startet der Aufrufer (ein Vorgang in der Aktivitäts-Anzeige).
 /// </summary>
 public sealed partial class SeriesBatchDialogViewModel : ObservableObject
 {
@@ -121,6 +122,104 @@ public sealed partial class SeriesBatchDialogViewModel : ObservableObject
 
     [ObservableProperty] private string? _problem;
 
+    // ---- Stufe 3 Teil B: Quelle, Format, Größe -----------------------------------------------------------------------
+
+    /// <summary>„Aus RAW: 38 von 38 Serien als DNG (eigene 16-bit-Entwicklung) · Quelle „Automatisch“ (Einstellungen)“.</summary>
+    [ObservableProperty] private string _sourceText = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsFormatJpeg), nameof(IsFormatTiff))]
+    private MergeOutputFormat _format = MergeOutputFormat.Jpeg;
+
+    public bool IsFormatJpeg
+    {
+        get => Format == MergeOutputFormat.Jpeg;
+        set
+        {
+            if (value)
+            {
+                Format = MergeOutputFormat.Jpeg;
+            }
+        }
+    }
+
+    public bool IsFormatTiff
+    {
+        get => Format == MergeOutputFormat.Tiff16;
+        set
+        {
+            if (value)
+            {
+                Format = MergeOutputFormat.Tiff16;
+            }
+        }
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSizeFull), nameof(IsSizeK16), nameof(IsSizeK8))]
+    private MergeSize _size = MergeSize.Full;
+
+    public bool IsSizeFull
+    {
+        get => Size == MergeSize.Full;
+        set
+        {
+            if (value)
+            {
+                Size = MergeSize.Full;
+            }
+        }
+    }
+
+    public bool IsSizeK16
+    {
+        get => Size == MergeSize.K16;
+        set
+        {
+            if (value)
+            {
+                Size = MergeSize.K16;
+            }
+        }
+    }
+
+    public bool IsSizeK8
+    {
+        get => Size == MergeSize.K8;
+        set
+        {
+            if (value)
+            {
+                Size = MergeSize.K8;
+            }
+        }
+    }
+
+    private MergeOutputFormat _plannedFormat;
+    private MergeSize _plannedSize;
+
+    /// <summary>Satz zur Quelle des Stapels.</summary>
+    internal static string DescribeSource(SeriesBatchPlan plan, int mergeable)
+    {
+        var choice = string.Create(De, $"Quelle „{MergeTexts.SourceChoice(plan.Source)}“ aus den Einstellungen");
+        if (mergeable == 0)
+        {
+            return choice;
+        }
+
+        if (plan.FromRaw == 0)
+        {
+            return string.Create(De, $"Aus JPEG: {mergeable:N0} {(mergeable == 1 ? "Serie" : "Serien")} · {choice}");
+        }
+
+        var dng = plan.FromDng16 == plan.FromRaw
+            ? string.Create(De, $"{(plan.FromRaw == 1 ? "als DNG" : "alle als DNG")} mit eigener 16-bit-Entwicklung")
+            : string.Create(De, $"davon {plan.FromDng16:N0} ganz als DNG (16 bit), die übrigen teils über die Raw-Bilderweiterung (8 bit)");
+        var jpeg = mergeable - plan.FromRaw;
+        return string.Create(De, $"Aus RAW: {plan.FromRaw:N0} von {mergeable:N0} {(mergeable == 1 ? "Serie" : "Serien")} {dng}")
+               + (jpeg > 0 ? string.Create(De, $" · {jpeg:N0} aus JPEG") : string.Empty) + " · " + choice;
+    }
+
     /// <summary>Ergebnis (null = abgebrochen).</summary>
     public SeriesBatchRequest? Result { get; private set; }
 
@@ -165,10 +264,17 @@ public sealed partial class SeriesBatchDialogViewModel : ObservableObject
             ? string.Create(De, $"{plan.OnlineOnlyPhotos:N0} {(plan.OnlineOnlyPhotos == 1 ? "Foto liegt" : "Fotos liegen")} nur in OneDrive. Ohne Haken lädt Lumora nichts herunter — diese Fotos bleiben dann draußen.")
             : null;
         Background = plan.SuggestBackground;
+        Format = _plannedFormat = plan.Format;
+        Size = _plannedSize = plan.Size;
+        SourceText = DescribeSource(plan, Mergeable);
         UpdateEstimate();
     }
 
     partial void OnBackgroundChanged(bool value) => UpdateEstimate();
+
+    partial void OnFormatChanged(MergeOutputFormat value) => UpdateEstimate();
+
+    partial void OnSizeChanged(MergeSize value) => UpdateEstimate();
 
     private void UpdateEstimate()
     {
@@ -177,10 +283,11 @@ public sealed partial class SeriesBatchDialogViewModel : ObservableObject
             return;
         }
 
-        var priority = TimeSpan.FromSeconds(SeriesBatchMerge.PerPhoto.TotalSeconds * plan.Photos);
+        // RAW: Lesen und Entwickeln der DNG dauert länger (Nachtrag 0.5.56 Nr. 16: ≈ 150 s statt ≈ 80 s je Kugel) — nur für deren Fotos
+        var priority = TimeSpan.FromSeconds(SeriesBatchMerge.PerPhoto.TotalSeconds * (plan.Photos + 0.4 * Math.Min(plan.FromRawPhotos, plan.Photos)));
         var aside = priority * 2;
         EstimateText = string.Create(De,
-            $"{plan.Photos:N0} Fotos · Zeit ≈ {SeriesTexts.Duration(priority)} mit Vorrang · ≈ {SeriesTexts.Duration(aside)} nebenbei · Ablage je Serie neben dem ersten Einzelbild, Einstellungen aus „Zusammenfügen“");
+            $"{plan.Photos:N0} Fotos · Zeit ≈ {SeriesTexts.Duration(priority)} mit Vorrang · ≈ {SeriesTexts.Duration(aside)} nebenbei · {MergeTexts.Format(Format)}, {MergeTexts.Size(Size)} · Ablage je Serie neben dem ersten Einzelbild, übrige Einstellungen aus „Zusammenfügen“");
     }
 
     [RelayCommand(CanExecute = nameof(CanConfirm))]
@@ -196,7 +303,9 @@ public sealed partial class SeriesBatchDialogViewModel : ObservableObject
             }
         }
 
-        Result = new SeriesBatchRequest(built, Background, projections.Count == 0 ? null : projections, AllowOnlineOnlyDownload);
+        // Format und Größe nur mitgeben, wenn umgestellt — sonst gelten die Einstellungen (wie ein Lauf aus dem Fenster)
+        Result = new SeriesBatchRequest(built, Background, projections.Count == 0 ? null : projections, AllowOnlineOnlyDownload,
+            Format == _plannedFormat ? null : Format, Size == _plannedSize ? null : Size);
         CloseRequested?.Invoke(this, EventArgs.Empty);
     }
 
