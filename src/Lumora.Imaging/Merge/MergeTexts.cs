@@ -84,6 +84,8 @@ public static class MergeTexts
             "size-reduced" when value == "tiff-edge" => new(code, ReducedText($"eine Kante wäre länger als {WorkerLimits.MaxTiffEdge:N0} px (TIFF-Grenze)", fullWidth, fullHeight, scale, 0)),
             "size-reduced" when value == "tiff-size" => new(code, ReducedText("das TIFF würde größer als 4 GB (Grenze des Formats)", fullWidth, fullHeight, scale, 0)),
             "fill" when value.StartsWith("external:", StringComparison.Ordinal) => new(code, "Lücken mit dem KI-Modell aus „Foto verbessern“ gefüllt (LaMa)."),
+            "hugin" => new(code, "Mit Hugin gerechnet (eigenes Programm); Zuschnitt, Farbe und Prüfung wie in Lumora."),
+            "hugin-celeste" => new(code, "Hugin hat Wolken vor der Merkmalssuche ausgeblendet (Celeste)."),
             _ => null,
         };
     }
@@ -301,8 +303,37 @@ public static class MergeTexts
                + (format == MergeOutputFormat.Tiff16 && chain == 8 ? " (gerechnet mit 8 bit)" : string.Empty);
     }
 
-    /// <summary>„Mit Hugin rechnen“ (Abnahme Nr. 2) kommt mit Stufe 3 Teil C.</summary>
-    public const string HuginLater = "Mit Hugin rechnen · kommt später";
+    /// <summary>„Mit Hugin rechnen“ (Abnahme Nr. 2, Stufe 3 Teil C): Wahl im Fenster.</summary>
+    public const string HuginChoice = "Mit Hugin rechnen";
+
+    /// <summary>Eigene Kette im Fenster und in der Fertig-Ansicht.</summary>
+    public const string LumoraTool = "Lumora (eigene Kette)";
+
+    /// <summary>Hugin fehlt: Verweis auf Modelle &amp; Daten.</summary>
+    public const string HuginNotInstalled = "Hugin ist nicht geladen — unter Einstellungen › Modelle & Daten „Hugin (Panorama-Programm)“ laden.";
+
+    /// <summary>Hugin unvollständig bzw. defekt.</summary>
+    public static string HuginBroken(string? detail)
+        => "Hugin ist unvollständig" + (string.IsNullOrWhiteSpace(detail) ? string.Empty : " (" + detail.TrimEnd('.') + ")") + " — unter Einstellungen › Modelle & Daten neu laden.";
+
+    /// <summary>Der Hugin-Ordner hat Zeichen, die die Werkzeuge nicht verarbeiten.</summary>
+    public const string HuginPathUnsupported = "Der Ordner von Hugin enthält Zeichen, die die Hugin-Werkzeuge nicht verarbeiten (z. B. Emojis), und hat keinen kurzen Namen.";
+
+    /// <summary>Der Temp-Ordner des Katalogs hat Zeichen, die die Werkzeuge nicht verarbeiten.</summary>
+    public const string HuginTempUnsupported = "Der Temp-Ordner dieses Katalogs enthält Zeichen, die die Hugin-Werkzeuge nicht verarbeiten (z. B. Emojis), und hat keinen kurzen Namen.";
+
+    /// <summary>Hugin in der versteckten Bibliothek gesperrt.</summary>
+    public const string HuginHidden = "In der versteckten Bibliothek rechnet nur die eigene Kette.";
+
+    /// <summary>„Nur verschieben“ gibt es mit Hugin nicht.</summary>
+    public const string HuginNoShiftOnly = "„Nur verschieben“ (flache Vorlagen, Scans) rechnet nur die eigene Kette — Hugin rechnet mit Kamera-Drehungen.";
+
+    /// <summary>Name des Werkzeugs für Fertig-Ansicht und Lightbox („Hugin 2026.0.0“ bzw. „Lumora (eigene Kette)“).</summary>
+    public static string ToolName(MergeTool tool, string? version)
+        => tool == MergeTool.Hugin ? "Hugin" + (string.IsNullOrWhiteSpace(version) ? string.Empty : " " + version) : LumoraTool;
+
+    /// <summary>Werkzeug aus dem Rezept (ältere Rezepte: eigene Kette).</summary>
+    public static string ResultTool(MergeRecipe? recipe) => ToolName(recipe?.Tool ?? MergeTool.Lumora, recipe?.ToolVersion);
 
     /// <summary>Wo das Modell für „Lücken mit LaMa füllen“ geladen wird.</summary>
     public const string InpaintModelMissing = "Modell „Entfernen“ (LaMa) nicht geladen — unter Einstellungen › Modelle & Daten laden; bis dahin füllt OpenCV.";

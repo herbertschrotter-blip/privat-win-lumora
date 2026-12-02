@@ -15,6 +15,7 @@ internal static class Program
     private const string SpikePlaces = "spike13-places";
     private const string SpikeDuplicates = "spike15-duplicates";
     private const string Stage3Merge = "stufe3-messung";
+    private const string Stage3Hugin = "stufe3-hugin";
 
     public static async Task<int> Main(string[] args)
     {
@@ -36,6 +37,7 @@ internal static class Program
             SpikePlaces => await Spikes.Metadata.Spike13Places.RunAsync(args[1..]),
             SpikeDuplicates => await Spikes.Duplicates.Spike15Duplicates.RunAsync(args[1..]),
             Stage3Merge => await Spikes.Merge.Stage3Measurement.RunAsync(args[1..]),
+            Stage3Hugin => await Spikes.Merge.Stage3HuginMeasurement.RunAsync(args[1..]),
             _ => UnknownCommand(args[0]),
         };
     }
@@ -72,5 +74,7 @@ internal static class Program
         Console.WriteLine("    Doppelte: Größen-Vorfilter, SHA-256-Durchsatz, pHash-Abstände, Gruppieren, SQL auf 500 000 Dateien (ADR-0053).");
         Console.WriteLine($"  {Stage3Merge} list | render <Satz> [jpeg|tiff] [own|codec] [keep] | stack [Art]");
         Console.WriteLine("    Panorama Stufe 3: DNG-Serien über den Hilfsprozess (LUMORA_STAGE3_CATALOG, LUMORA_STAGE3_OUT, LUMORA_IMAGING_WORKER; ADR-0078).");
+        Console.WriteLine($"  {Stage3Hugin} list | run <Satz> [own|hugin|both] | compare <Satz>");
+        Console.WriteLine("    Panorama Stufe 3 Teil C: Hugin gegen die eigene Kette (zusätzlich LUMORA_HUGIN_DIR, optional LUMORA_STAGE3_EXTRA).");
     }
 }

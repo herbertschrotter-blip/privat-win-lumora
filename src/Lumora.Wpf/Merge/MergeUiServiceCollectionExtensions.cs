@@ -17,8 +17,18 @@ public static class MergeUiServiceCollectionExtensions
         services.TryAddSingleton<MergeGalleryActions>();
         services.TryAddSingleton(sp => new MergeSessionGuard(sp.GetRequiredService<IMergeService>(), sp.GetService<Lumora.Shell.IDialogService>()));
         // Teil „Serien erkennen“ kommt aus AddSeriesUi() (App.xaml.cs), aufgelöst erst beim ersten Zugriff
-        services.TryAddSingleton(sp => new MergeSettingsViewModel(sp.GetRequiredService<IMergeService>(), sp.GetService<Microsoft.Extensions.Logging.ILogger<MergeSettingsViewModel>>(),
-            sp.GetService<Lumora.SeriesUi.SeriesSettingsViewModel>()));
+        services.TryAddSingleton(sp =>
+        {
+            var vm = new MergeSettingsViewModel(sp.GetRequiredService<IMergeService>(), sp.GetService<Microsoft.Extensions.Logging.ILogger<MergeSettingsViewModel>>(),
+                sp.GetService<Lumora.SeriesUi.SeriesSettingsViewModel>());
+            // Hugin laden: Reiter „Modelle & Daten“ (Stufe 3 Teil C)
+            if (sp.GetService<Lumora.Shell.SettingsSectionState>() is { } sections)
+            {
+                vm.OpenModelPackages = () => sections.SelectedSection = Lumora.Shell.NavigationTags.SettingsModels;
+            }
+
+            return vm;
+        });
         return services;
     }
 }

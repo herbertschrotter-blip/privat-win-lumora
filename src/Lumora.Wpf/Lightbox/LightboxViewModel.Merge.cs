@@ -197,7 +197,9 @@ public sealed partial class LightboxViewModel
             if (!external)
             {
                 MergeInfoRows.Add(new LightboxInfoRow("Format", MergeTexts.ResultFormat(recipe))); // Stufe 3 Teil B: Format und Bit
+                MergeInfoRows.Add(new LightboxInfoRow("Werkzeug", MergeTexts.ResultTool(recipe))); // Stufe 3 Teil C: „Hugin 2026.0.0“ bzw. eigene Kette
             }
+
             var missing = info.MissingSources;
             MergeInfoRows.Add(new LightboxInfoRow("Quellen", string.Create(de, $"{info.SourceCount:N0} · ")
                 + (missing == 0 ? "alle vorhanden" : string.Create(de, $"{missing:N0} nicht mehr in der Bibliothek"))));

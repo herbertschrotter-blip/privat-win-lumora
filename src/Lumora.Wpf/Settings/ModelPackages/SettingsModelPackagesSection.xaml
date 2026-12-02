@@ -222,6 +222,10 @@
             <ItemsControl x:Name="DataList" ItemsSource="{Binding DataItems}" ItemTemplate="{StaticResource PackageTemplate}"
                           AutomationProperties.Name="Daten" Focusable="False" />
 
+            <TextBlock Style="{StaticResource GroupHeader}" Text="PROGRAMME" />
+            <ItemsControl x:Name="ProgramList" ItemsSource="{Binding ProgramItems}" ItemTemplate="{StaticResource PackageTemplate}"
+                          AutomationProperties.Name="Programme" Focusable="False" />
+
             <TextBlock Style="{StaticResource GroupHeader}" Text="EXTERN" />
             <ItemsControl x:Name="ExternalList" ItemsSource="{Binding ExternalItems}" ItemTemplate="{StaticResource PackageTemplate}"
                           AutomationProperties.Name="Extern" Focusable="False" />

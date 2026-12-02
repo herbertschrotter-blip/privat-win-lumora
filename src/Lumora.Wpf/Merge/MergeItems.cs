@@ -15,6 +15,7 @@ namespace Lumora.Merge;
 /// <param name="RecomputeOf">„Neu berechnen…“: das Ergebnis, dessen Quellen und Rezept gelten (speichert als weitere Datei).</param>
 /// <param name="Format">„Neu berechnen…“: Format aus dem Rezept (Stufe 3); null = Einstellungen.</param>
 /// <param name="Size">„Neu berechnen…“: Größe aus dem Rezept (Stufe 3); null = Einstellungen.</param>
+/// <param name="Tool">„Neu berechnen…“: Werkzeug aus dem Rezept (Stufe 3 Teil C); null = Einstellungen.</param>
 public sealed record MergeStart(
     IReadOnlyList<int> FileIds,
     int? AlbumId = null,
@@ -23,7 +24,8 @@ public sealed record MergeStart(
     int? SeriesId = null,
     int? RecomputeOf = null,
     MergeOutputFormat? Format = null,
-    MergeSize? Size = null);
+    MergeSize? Size = null,
+    MergeTool? Tool = null);
 
 /// <summary>Ein Verfahren in der Liste links (Stufe 1: nur Panorama aktiv, übrige „kommt später“).</summary>
 public sealed partial class MergeMethodItem(MergeMethod method, string name) : ObservableObject
@@ -114,6 +116,12 @@ public sealed partial class MergeProjectionItem(PanoramaProjection projection) :
 
     /// <summary>Diese Art ist der Vorschlag der Ausrichtung.</summary>
     public bool IsSuggested => Projection != PanoramaProjection.Auto && Suggested == Projection;
+
+    /// <summary>Mit dem gewählten Werkzeug wählbar (Hugin: „Nur verschieben“ nicht, Stufe 3 Teil C).</summary>
+    [ObservableProperty] private bool _isAvailable = true;
+
+    /// <summary>Grund, wenn nicht wählbar (Tooltip).</summary>
+    [ObservableProperty] private string? _unavailableReason;
 }
 
 /// <summary>

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading;
@@ -46,6 +47,7 @@ public sealed partial class ModelPackagesViewModel : ObservableObject, IDisposab
             {
                 ModelPackageGroup.Model => ModelItems,
                 ModelPackageGroup.Data => DataItems,
+                ModelPackageGroup.Program => ProgramItems,
                 _ => ExternalItems,
             }).Add(item);
         }
@@ -59,12 +61,17 @@ public sealed partial class ModelPackagesViewModel : ObservableObject, IDisposab
 
     public ObservableCollection<ModelPackageItemViewModel> ExternalItems { get; } = [];
 
-    public ModelPackageItemViewModel? Find(string id) => ModelItems.Concat(DataItems).Concat(ExternalItems).FirstOrDefault(i => i.Id == id);
+    /// <summary>Programme, die Lumora nach Bestätigung lädt und nur entpackt (Hugin, ADR-0070 Nachtrag 0.5.58).</summary>
+    public ObservableCollection<ModelPackageItemViewModel> ProgramItems { get; } = [];
+
+    private IEnumerable<ModelPackageItemViewModel> AllItems => ModelItems.Concat(DataItems).Concat(ProgramItems).Concat(ExternalItems);
+
+    public ModelPackageItemViewModel? Find(string id) => AllItems.FirstOrDefault(i => i.Id == id);
 
     /// <summary>Beim Anzeigen des Reiters: Zustände neu lesen (ohne Prüfsummen, ohne Netz außer dem lokalen Ollama).</summary>
     public async Task RefreshAsync()
     {
-        await Task.WhenAll(ModelItems.Concat(DataItems).Concat(ExternalItems).Select(RefreshItemAsync)).ConfigureAwait(true);
+        await Task.WhenAll(AllItems.Select(RefreshItemAsync)).ConfigureAwait(true);
         IsLoaded = true;
     }
 

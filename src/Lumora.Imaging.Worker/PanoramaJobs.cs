@@ -16,7 +16,7 @@ namespace Lumora.Imaging.Worker;
 /// (Stufe 3), mit derselben Entwicklung der Serie wie die Vorschau; Ausgabe JPEG oder TIFF 16 bit. Mit „Füllen außerhalb“ wartet
 /// das fertige Bild auf die gefüllten Ausschnitte (LaMa in Lumora), bevor es geschrieben wird.
 /// </summary>
-internal sealed class PanoramaJobs : IDisposable
+internal sealed partial class PanoramaJobs : IDisposable
 {
     /// <summary>So oft wird bei einer gekippten Ausrichtung mit einem anderen festen Startwert neu ausgerichtet.</summary>
     public const int MaxAttempts = 3;
@@ -207,14 +207,14 @@ internal sealed class PanoramaJobs : IDisposable
                 if (patches.Count > 0)
                 {
                     var result = Result(request.Id, request.OutputPath, outcome, clock) with { AwaitingFill = true, FillPatches = patches.Select(p => p.Spec).ToList(), Format = request.Format };
-                    _pending = new PendingRender(outcome, request, patches, clock);
+                    _pending = new PendingRender(outcome, new OutputTarget(request.Id, request.OutputPath, request.Format, request.JpegQuality), patches, clock);
                     outcome = null;
                     return result;
                 }
             }
 
             progress(WorkerStep.Write, 0, 1);
-            Write(outcome.Image, request);
+            Write(outcome.Image, new OutputTarget(request.Id, request.OutputPath, request.Format, request.JpegQuality));
             return Result(request.Id, request.OutputPath, outcome, clock) with { Format = request.Format };
         }
         finally
@@ -238,8 +238,8 @@ internal sealed class PanoramaJobs : IDisposable
             progress(WorkerStep.Finish, 0, 1);
             var used = GapFiller.Import(pending.Outcome.Image, pending.Outcome.FillMask!, pending.Patches, request.Done.ToHashSet());
             progress(WorkerStep.Write, 0, 1);
-            Write(pending.Outcome.Image, pending.Request);
-            var result = Result(pending.Request.Id, pending.Request.OutputPath, pending.Outcome, pending.Clock) with { Id = request.Id, Format = pending.Request.Format };
+            Write(pending.Outcome.Image, pending.Target);
+            var result = Result(pending.Target.Id, pending.Target.OutputPath, pending.Outcome, pending.Clock) with { Id = request.Id, Format = pending.Target.Format };
             return used > 0 ? result with { Notes = [.. result.Notes, "fill:external:" + used] } : result;
         }
         finally
@@ -248,17 +248,20 @@ internal sealed class PanoramaJobs : IDisposable
         }
     }
 
-    private static void Write(Mat image, RenderRequest request)
+    private static void Write(Mat image, OutputTarget target)
     {
-        if (request.Format == WireOutputFormat.Tiff16)
+        if (target.Format == WireOutputFormat.Tiff16)
         {
-            TiffOutput.Write(image, request.OutputPath);
+            TiffOutput.Write(image, target.OutputPath);
         }
         else
         {
-            JpegOutput.Write(image, request.OutputPath, request.JpegQuality);
+            JpegOutput.Write(image, target.OutputPath, target.JpegQuality);
         }
     }
+
+    /// <summary>Wohin und wie ein fertiges Bild geschrieben wird (Rendern bzw. Fertigstellen eines Hugin-Panoramas).</summary>
+    private sealed record OutputTarget(int Id, string OutputPath, WireOutputFormat Format, int JpegQuality);
 
     private static ComposeResult Result(int id, string path, ComposeOutcome outcome, Stopwatch clock) => new()
     {
@@ -436,11 +439,11 @@ internal sealed class PanoramaJobs : IDisposable
     }
 
     /// <summary>Fertiges Bild, das auf gefüllte Ausschnitte wartet (Rendern mit Füllen außerhalb).</summary>
-    private sealed class PendingRender(ComposeOutcome outcome, RenderRequest request, List<GapPatch> patches, Stopwatch clock) : IDisposable
+    private sealed class PendingRender(ComposeOutcome outcome, OutputTarget target, List<GapPatch> patches, Stopwatch clock) : IDisposable
     {
         public ComposeOutcome Outcome { get; } = outcome;
 
-        public RenderRequest Request { get; } = request;
+        public OutputTarget Target { get; } = target;
 
         public List<GapPatch> Patches { get; } = patches;
 
@@ -466,7 +469,7 @@ internal sealed class PanoramaJobs : IDisposable
 
             try
             {
-                var dir = Request.OutputPath + ".fill";
+                var dir = Target.OutputPath + ".fill";
                 if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
                 {
                     Directory.Delete(dir);

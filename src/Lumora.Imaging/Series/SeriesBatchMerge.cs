@@ -16,13 +16,15 @@ namespace Lumora.Imaging.Series;
 /// <param name="Format">JPEG oder TIFF 16 bit (Stufe 3 Teil B, Dialog); null = Einstellung <c>merge.format</c>.</param>
 /// <param name="Size">Voll, 16K, 8K (Stufe 3 Teil B, Dialog); null = Einstellung <c>merge.size</c>. Reicht der Speicher nicht, nimmt jedes
 /// Ergebnis die größte passende Stufe (Hinweis „size-reduced“).</param>
+/// <param name="Tool">Werkzeug (Stufe 3 Teil C); null = Vorauswahl <c>merge.tool</c>. Hugin nur, wenn es bereit ist — sonst die eigene Kette.</param>
 public sealed record SeriesBatchRequest(
     IReadOnlyList<int> SeriesIds,
     bool Background = true,
     IReadOnlyDictionary<int, PanoramaProjection>? Projections = null,
     bool AllowOnlineOnlyDownload = false,
     MergeOutputFormat? Format = null,
-    MergeSize? Size = null);
+    MergeSize? Size = null,
+    MergeTool? Tool = null);
 
 /// <summary>Eine Gruppe im Stapel-Dialog („48 Panoramen · Kugel 360°“).</summary>
 /// <param name="SeriesIds">Serien der Gruppe (der Dialog stellt die Aufnahmeart je Gruppe um, Teil B 0.5.53).</param>
@@ -39,6 +41,9 @@ public sealed record SeriesBatchGroup(MergeMethod Method, PanoramaProjection? Pr
 /// <param name="Format">Format aus den Einstellungen (Vorauswahl im Dialog).</param>
 /// <param name="Size">Größe aus den Einstellungen (Vorauswahl im Dialog).</param>
 /// <param name="FromRawPhotos">Fotos der Serien aus RAW (Lesen und Entwickeln dauert länger — Zeitschätzung des Dialogs).</param>
+/// <param name="Tool">Werkzeug, mit dem der Stapel rechnet (Vorauswahl; Hugin nur, wenn bereit — Stufe 3 Teil C).</param>
+/// <param name="ToolName">„Hugin 2026.0.0“ bzw. „Lumora (eigene Kette)“.</param>
+/// <param name="ToolNote">Hugin ist vorausgewählt, aber nicht bereit: Grund (es rechnet die eigene Kette); sonst null.</param>
 public sealed record SeriesBatchPlan(
     int Series,
     IReadOnlyList<SeriesBatchGroup> Groups,
@@ -52,7 +57,10 @@ public sealed record SeriesBatchPlan(
     int FromDng16 = 0,
     MergeOutputFormat Format = MergeOutputFormat.Jpeg,
     MergeSize Size = MergeSize.Full,
-    int FromRawPhotos = 0);
+    int FromRawPhotos = 0,
+    MergeTool Tool = MergeTool.Lumora,
+    string? ToolName = null,
+    string? ToolNote = null);
 
 /// <summary>Ein gespeichertes Ergebnis des Stapels (eigener Batch).</summary>
 public sealed record SeriesBatchSaved(int SeriesId, int ResultFileId, int BatchId);
@@ -106,6 +114,9 @@ public sealed class SeriesBatchMerge(
     private readonly ILogger _logger = logger ?? (ILogger)NullLogger.Instance;
     private readonly SemaphoreSlim _run = new(1, 1);
     private volatile bool _paused;
+
+    /// <summary>Werkzeug des laufenden Stapels (Stufe 3 Teil C).</summary>
+    private MergeTool _tool = MergeTool.Lumora;
     private TaskCompletionSource _resumed = CompletedSource();
 
     public bool IsRunning => _run.CurrentCount == 0;
@@ -180,9 +191,33 @@ public sealed class SeriesBatchMerge(
         }
 
         var background = count - notBuilt >= config.StackBackgroundFrom; // nur Serien, die wirklich zusammengefügt werden
-        var duration = TimeSpan.FromSeconds(PerPhoto.TotalSeconds * photos * (background ? 2 : 1));
+        var (tool, toolVersion, toolNote) = await ResolveToolAsync(null, mergeSettings, ct).ConfigureAwait(false);
+        var duration = TimeSpan.FromSeconds(PerPhoto.TotalSeconds * photos * (background ? 2 : 1) * (tool == MergeTool.Hugin ? HuginFactor : 1));
         return new SeriesBatchPlan(count, groups.Select(g => new SeriesBatchGroup(g.Key.Item1, g.Key.Item2, g.Value.Count, g.Value)).OrderByDescending(g => g.Count).ToList(),
-            photos, online, notBuilt, background, duration, mergeSettings.Source, fromRaw, fromDng, mergeSettings.Format, mergeSettings.Size, rawPhotos);
+            photos, online, notBuilt, background, duration, mergeSettings.Source, fromRaw, fromDng, mergeSettings.Format, mergeSettings.Size, rawPhotos,
+            tool, MergeTexts.ToolName(tool, toolVersion), toolNote);
+    }
+
+    /// <summary>
+    /// Hugin rechnet je Foto viel länger als die eigene Kette — Faktor auf <see cref="PerPhoto"/> für die Zeitschätzung des Dialogs (Messung
+    /// Teil C, ADR-0078 Nachtrag 0.5.58 Nr. 13: Ausrichten, Vorschau und Speichern je Foto 29 s beim Handy-Schwenk, 40 s beim Drohnen-Zylinder,
+    /// 73 s bei der Drohnen-Kugel — 8- bis 21-mal <see cref="PerPhoto"/>).
+    /// </summary>
+    public const double HuginFactor = 12;
+
+    /// <summary>
+    /// Werkzeug des Stapels (Stufe 3 Teil C): gewünscht bzw. Vorauswahl; Hugin nur, wenn bereit — sonst die eigene Kette mit Grund.
+    /// </summary>
+    private async Task<(MergeTool Tool, string? Version, string? Note)> ResolveToolAsync(MergeTool? wanted, MergeSettings mergeSettings, CancellationToken ct)
+    {
+        var tool = wanted ?? mergeSettings.Tool;
+        if (tool != MergeTool.Hugin)
+        {
+            return (MergeTool.Lumora, null, null);
+        }
+
+        var hugin = await merge.GetHuginStatusAsync(ct).ConfigureAwait(false);
+        return hugin.IsReady ? (MergeTool.Hugin, hugin.Version, null) : (MergeTool.Lumora, null, (hugin.Reason ?? MergeTexts.HuginNotInstalled) + " Es rechnet die eigene Kette.");
     }
 
     public async Task<SeriesBatchResult> RunAsync(SeriesBatchRequest request, IProgress<SeriesBatchProgress>? progress = null, CancellationToken ct = default)
@@ -195,6 +230,17 @@ public sealed class SeriesBatchMerge(
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var ids = request.SeriesIds.Distinct().ToList();
+        try
+        {
+            var settings = request.Tool is null ? await merge.LoadSettingsAsync(ct).ConfigureAwait(false) : MergeSettings.Default;
+            _tool = (await ResolveToolAsync(request.Tool, settings, ct).ConfigureAwait(false)).Tool;
+        }
+        catch
+        {
+            _run.Release();
+            throw;
+        }
+
         var saved = new List<SeriesBatchSaved>();
         var skipped = new List<SeriesBatchSkipped>();
         var de = CultureInfo.GetCultureInfo("de-DE");
@@ -272,6 +318,7 @@ public sealed class SeriesBatchMerge(
         }
 
         var mergeRequest = await series.CreateMergeRequestAsync(seriesId, request.Background, ct).ConfigureAwait(false);
+        var tool = _tool;
         if (mergeRequest is null)
         {
             return (null, new SeriesBatchSkipped(seriesId, SeriesService.IsBuilt(current.SuggestedMethod) ? "too-few" : "not-built",
@@ -279,9 +326,15 @@ public sealed class SeriesBatchMerge(
         }
 
         var projection = request.Projections?.GetValueOrDefault(seriesId) is { } chosen ? chosen : mergeRequest.Options?.Projection ?? PanoramaProjection.Auto;
+        if (tool == MergeTool.Hugin && projection == PanoramaProjection.ShiftOnly)
+        {
+            projection = PanoramaProjection.Auto; // „Nur verschieben“ rechnet nur die eigene Kette
+        }
+
         mergeRequest = mergeRequest with
         {
             Options = (mergeRequest.Options ?? new MergeOptions()) with { Projection = projection },
+            Tool = tool,
             Quiet = true,
             Background = request.Background,
             AllowOnlineOnlyDownload = request.AllowOnlineOnlyDownload,

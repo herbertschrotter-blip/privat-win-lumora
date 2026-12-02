@@ -426,8 +426,6 @@ public sealed partial class MergeViewModel
 
     public bool CanUseInpaint => _inpaintReady && OptionsEnabled;
 
-    public string HuginText => MergeTexts.HuginLater;
-
     private async Task CheckInpaintAsync()
     {
         try

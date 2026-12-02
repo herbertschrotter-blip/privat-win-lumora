@@ -65,6 +65,7 @@ Version übernimmt der erste Start automatisch; läuft dabei noch die ältere Ve
 | Video-Wiedergabe | LibVLC kommt als NuGet-Paket (`VideoLAN.LibVLC.Windows`) mit — keine Installation nötig. |
 | Speicherplatz | Vorschaubilder (kurze Kante 400 px, ab 0.2.45) brauchen etwa **5,5 GB je 100 000 Fotos** (≈ 27 GB bei 500 000) im Ordner neben dem Katalog (Einstellungen → Speicherorte). Vorschaubilder älterer Versionen (320 px) werden nach dem Update im Hintergrund ersetzt — die Statusleiste zeigt „Vorschaubilder: N in Warteschlange“. |
 | Story-Assistent (optional) | [Ollama](https://ollama.com) mit einem kleinen Sprachmodell — Installation und Download aus Einstellungen › Assistent, jeweils erst nach Bestätigung (ADR-0063). Ohne Ollama verstehen nur einfache Sätze. |
+| Panorama mit Hugin (optional) | [Hugin](https://hugin.sourceforge.io/) 2026.0.0 als **eigenes Programm** (GPL) für „Mit Hugin rechnen“ im Fenster „Zusammenfügen“ — nur über Einstellungen › Modelle & Daten › Programme laden (erst nach Bestätigung; das geprüfte Installationspaket von SourceForge, SHA-256, wird nur entpackt, nicht installiert). Nie im Repo und nie im portablen Paket. Ohne Hugin rechnet die eigene Kette. |
 | Optional | Windows-Codec-Pakete aus dem Microsoft Store für HEIC/HEIF („HEIF-Bilderweiterungen“ + „HEVC-Videoerweiterungen“), WebP („Webp-Bilderweiterungen“) und Kamera-RAW („Raw-Bilderweiterung“). Ohne Codec erzeugt FFmpeg die Vorschaubilder, die Lightbox kann solche Bilder aber nicht anzeigen. |
 
 ## Build & Start
@@ -544,6 +545,16 @@ neben dem ersten Einzelbild (`<erstes Bild>_panorama.jpg`) mit Rückgängig.
   der Arbeitsspeicher oder die Kantenlänge nicht zulässt, ist ausgegraut mit Grund und größter passender Größe. **Lücken mit LaMa füllen**
   ist nur mit geladenem Modell wählbar. Das Fenster merkt sich Quelle, Ausgabe und Größe; die Vorauswahl steht auch unter Einstellungen ›
   Zusammenfügen (dort auch, ob die Raw-Bilderweiterung vorhanden ist).
+- **Mit Hugin rechnen (seit 0.5.58, optional):** ganz oben im Fenster unter **Werkzeug**. Zum Vergleich, etwa bei Felsen im Nahbereich:
+  das Panorama-Programm [Hugin](https://hugin.sourceforge.io/) (GPL) rechnet Ausrichtung, Verzerren und Überblenden **als eigenes
+  Programm** — Lumora ruft nur seine Werkzeuge auf (cpfind, cpclean, linefind, autooptimiser, pano_modify, nona, enblend) und übernimmt
+  danach Zuschnitt, Farbe kräftiger, Größe, Format, Aufnahmedaten und die Prüfung vor dem Speichern. Hugin kommt nur über
+  **Einstellungen › Modelle & Daten › Programme** auf den Rechner: „Laden…“ nach Bestätigung holt das Installationspaket von SourceForge
+  (≈ 50 MB, SHA-256 geprüft) und entpackt es ohne Installation (≈ 135 MB im Modellordner); „Entfernen…“ räumt alles weg. Ohne Hugin ist
+  der Haken ausgegraut mit Verweis. Ein Wechsel richtet neu aus; „Nur verschieben“ rechnet nur die eigene Kette. Die Wahl ist auch die
+  Vorauswahl für den Stapel (Einstellungen › Zusammenfügen › Panorama › Werkzeug); Fertig-Ansicht und Lightbox-Info nennen „Hugin 2026.0.0“.
+  Hugin ist deutlich langsamer (gemessen: Speichern einer Drohnen-Kugel aus 26 DNG ≈ 26 min statt ≈ 1,6 min) und braucht beim
+  Überblenden großer Kugeln mehr Arbeitsspeicher (≈ 12,6 statt 7,2 GB) als die eigene Kette.
 - **Starten:** Fotos wählen, Rechtsklick „Bearbeiten ▸ n Fotos zusammenfügen…“ (Galerie, Listenansicht) oder
   **Zusammenfügen…** in der Aktionsleiste (ab 2 gewählten). Bei **einem** Foto (auch in der Lightbox, damit auch aus Alben und
   Storys) zeigt das Fenster die Zeit-Nachbarn (gleicher Ordner, gleiche Kamera, ± 2 min) — noch nicht angehakt. Fotos aus
@@ -569,7 +580,8 @@ neben dem ersten Einzelbild (`<erstes Bild>_panorama.jpg`) mit Rückgängig.
   wieder — es wird nicht wieder zugeordnet.
 - **Einstellungen › Zusammenfügen:** Farbe kräftiger, Kugel-Vorauswahl, Vorauswahl Quelle / Format / Größe, Ablage (neben dem
   ersten Einzelbild oder im Unterordner; Drohnen-Panorama-Ordner eine Ebene höher), Namenszusatz, JPEG-Qualität, Tags und
-  Sterne/Favorit übernehmen, Arbeitsspeicher, Rechen-Prozess und Raw-Bilderweiterung. OpenCV rechnet in einem eigenen Prozess — stürzt er ab, läuft Lumora weiter.
+  Sterne/Favorit übernehmen, Arbeitsspeicher, Rechen-Prozess, Raw-Bilderweiterung und Hugin (Zustand, Version, Verweis auf Modelle &
+  Daten), Vorauswahl des Werkzeugs (seit 0.5.58). OpenCV rechnet in einem eigenen Prozess — stürzt er ab, läuft Lumora weiter.
 - **OneDrive:** liegen Fotos nur online, fragt das Fenster: „Herunterladen und fortfahren“, „Ohne diese Fotos“ oder
   Abbrechen. In einer versteckten Bibliothek bleiben Zwischenstände und Ergebnis im Container.
 
@@ -879,10 +891,12 @@ Reiter oben (ADR-0042):
   und die API-Schlüssel für CARTO und MapTiler (seit 0.4.1, siehe „Kartenstile: Schlüssel anfordern“).
 - **Storys** (seit 0.4.15) — Story-Arten an/aus, Zu Hause, Pause, Mindestgröße, Highlights-Anteil und die Karte
   **Diashow** (siehe „Storys“).
-- **Modelle & Daten** (seit 0.4.42, ADR-0070, Mockup 19) — alle Bausteine, die Lumora zusätzlich braucht, in drei Gruppen:
+- **Modelle & Daten** (seit 0.4.42, ADR-0070, Mockup 19) — alle Bausteine, die Lumora zusätzlich braucht, in vier Gruppen:
   **Modelle** (Gesichtserkennung InsightFace buffalo_l, Motiv-Erkennung SigLIP 2; später die Modelle von „Foto
-  verbessern“), **Daten** (Ortsnamen GeoNames — eingebaut; Kartenkacheln — bei Bedarf, mit Größe des Zwischenspeichers)
-  und **Extern** (Sprachmodell über Ollama — nur Status, Verwaltung in Einstellungen › Assistent). Je Eintrag Zweck,
+  verbessern“), **Daten** (Ortsnamen GeoNames — eingebaut; Kartenkacheln — bei Bedarf, mit Größe des Zwischenspeichers),
+  **Programme** (seit 0.5.58: Hugin 2026.0.0 für „Mit Hugin rechnen“, GPL — das Installationspaket wird geladen, geprüft und nur
+  entpackt; „Prüfen“ prüft Paket und Werkzeuge) und **Extern** (Sprachmodell über Ollama — nur Status, Verwaltung in Einstellungen ›
+  Assistent). Je Eintrag Zweck,
   Größe, Version, Lizenz (eingeschränkte wie „nur nicht-kommerziell“ hervorgehoben), Quelle mit Website, Speicherort,
   Zustand (nicht geladen / geladen / Update verfügbar / defekt) und die Aktionen **Laden…** (erst nach Bestätigung mit
   Name, Quelle, Größe, Lizenz und Ziel; Fortschritt in der Zeile und unten rechts in den Aktivitäten, abbrechbar —

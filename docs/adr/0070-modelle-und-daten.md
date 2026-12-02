@@ -89,3 +89,35 @@ Liste. Update-Hinweise ohne automatischen Download halten an der Regel „nur ge
 - Code: `src/Lumora.Services/ModelPackages/`, `src/Lumora.Wpf/Settings/ModelPackages/`, Rauchtest
   `Shell/Smoke/SmokeScenario.ModelPackages.cs`
 - GitHub-Issue #19
+
+## Nachtrag 0.5.58 — Programme: Hugin (Claude; ADR-0078 Stufe 3 Teil C)
+
+„Mit Hugin rechnen“ (ADR-0078, Abnahme 2026-11-18 Nr. 2) braucht das Panorama-Programm Hugin auf dem Rechner. Es kommt wie die Modelle
+nur über Modelle & Daten und nur nach Bestätigung — ist aber kein Modell, sondern ein eigenständiges Programm (GPL), das Lumora nie
+einbindet, sondern als eigenen Prozess aufruft. Entscheidungen:
+
+1. **Neue Gruppe „Programme“** (`ModelPackageGroup.Program`, Überschrift „PROGRAMME“ zwischen „Daten“ und „Extern“): wird von Lumora geladen
+   und geprüft wie ein Modell (anders als „Extern“, das nur abgefragt wird), läuft aber als eigener Prozess. Versionsangabe wie bei
+   Modellen („Version 2026.0.0“), kein „Update suchen“ (keine Update-Quelle; eine neue Hugin-Version kommt mit einer neuen Definition).
+2. **Eine Datei: das Installationspaket** `Hugin-2026.0.0-win64.msi` (50 270 208 Bytes, SHA-256 `045e304a…a611f6`) von der Projektseite auf
+   SourceForge (`…/hugin-2026.0/Hugin-2026.0.0-win64.msi/download`). Der Download folgt den Weiterleitungen zum Spiegel (Standard des
+   HTTP-Clients); liefert der Server eine Webseite statt der Datei (`text/html` bzw. HTML am Dateianfang), scheitert das Laden mit Grund und
+   nichts bleibt liegen. Das gilt jetzt für jeden Download des Managers mit bekannter Größe.
+3. **Entpacken statt Installieren** (`IMsiExtractor`, produktiv `MsiExecExtractor`: `msiexec /a <paket> /qn /norestart TARGETDIR=<ordner>` —
+   Verwaltungs-Entpacken ohne Registrierung als installiertes Programm, ohne Startmenü, ohne Neustart; Zeitgrenze 10 min, Abbrechen beendet
+   den Prozess). Ziel ist zuerst ein Nebenordner `hugin\2026.0.0.extract`; erst wenn alle nötigen Werkzeuge (cpfind, cpclean, linefind,
+   autooptimiser, pano_modify, checkpto, nona, enblend) in `Hugin\bin` liegen, wird er zu `hugin\2026.0.0` — ein abgebrochenes oder
+   unvollständiges Entpacken hinterlässt nichts. Die Laufzeit-Bibliotheken des Pakets (`System64`, VC++) hängt Lumora beim Aufruf vor den
+   Suchpfad der Werkzeuge; ins System kopiert wird nichts.
+4. **Zustand:** „geladen“ = Paket mit passender Größe (Prüf-Vermerk wie bei Modellen) **und** alle Werkzeuge entpackt; fehlen Werkzeuge, ist
+   der Eintrag „nicht entpackt“ (defekt) und „Neu laden…“ prüft das vorhandene Paket (SHA-256) und entpackt nur neu — ein neuer Download
+   nur, wenn die Prüfsumme nicht stimmt (`PrepareDownload` löscht bei Hugin nur den Vermerk). „Prüfen“ = SHA-256 des Pakets plus Werkzeuge.
+   „Entfernen…“ löscht Paket, Entpacktes und Vermerk. Größe auf der Platte = Paket + Entpacktes (≈ 185 MB).
+5. **`LUMORA_HUGIN_DIR`** (Entwicklung, Tests, Rauchtest) zeigt auf einen fertigen `bin`-Ordner: nur anzeigen und prüfen, nie laden oder
+   entfernen — wie `LUMORA_FACE_MODELS` (Nr. 7).
+6. **Versteckte Sitzung:** derselbe Programmordner wie die Modelle (Nr. 6) — Hugin enthält keine Benutzerdaten. Wo Hugin rechnet und was es
+   schreibt, regelt ADR-0078 Nachtrag 0.5.58.
+7. Schnittstelle für „Zusammenfügen“: `IHuginPackage` (Werkzeug- und Laufzeit-Ordner, Zustand; `ComputeReadiness` = Zustand ohne den
+   Platzbedarf, also ohne den entpackten Ordner zu durchlaufen — für Fenster und jede Vorschau), registriert in `AddModelPackages`.
+   Code: `src/Lumora.Services/ModelPackages/HuginPackage.cs`; Tests `tests/Lumora.Tests/ModelPackages/HuginPackageTests.cs` (Ersatz-Paket,
+   Ersatz-Entpacken, kleiner HTTP-Server mit Weiterleitung und Webseite — kein Netz).

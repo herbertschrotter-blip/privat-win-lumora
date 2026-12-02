@@ -26,8 +26,13 @@ public sealed class HttpModelDownloader(HttpClient? http = null) : IModelDownloa
             {
                 var client = http ?? (own = new HttpClient { Timeout = Timeout.InfiniteTimeSpan });
                 using var request = CreateRequest(source);
+                // Weiterleitungen (SourceForge → Spiegel) folgt der Standard-Handler; eine Webseite statt der Datei bricht gleich ab
                 response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
+                if (expectedSize > 0 && response.Content.Headers.ContentType?.MediaType is { } media && media.StartsWith("text/html", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new ModelPackageException("Der Server hat eine Webseite statt der Datei geliefert — bitte später erneut versuchen.");
+                }
                 input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             }
 

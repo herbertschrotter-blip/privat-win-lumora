@@ -4,8 +4,8 @@ using Lumora.Imaging.Worker;
 namespace Lumora.Imaging.Merge.Panorama;
 
 /// <summary>
-/// Panorama-Werkzeug in zwei Phasen (ADR-0078 Punkt 3; Abnahme 2026-11-18 Nr. 2: eigene Kette auf OpenCV-Bausteinen, Hugin
-/// folgt in Stufe 3 als zweite Umsetzung). Phase 1 richtet einmal aus (<see cref="IPanoramaStitchSession.EstimateAsync"/>),
+/// Panorama-Werkzeug in zwei Phasen (ADR-0078 Punkt 3; Abnahme 2026-11-18 Nr. 2: eigene Kette auf OpenCV-Bausteinen,
+/// <see cref="WorkerPanoramaStitcher"/>; Hugin als zweite Umsetzung, <see cref="Hugin.HuginPanoramaStitcher"/>, Stufe 3 Teil C). Phase 1 richtet einmal aus (<see cref="IPanoramaStitchSession.EstimateAsync"/>),
 /// Phase 2 setzt mit wechselnder Aufnahmeart beliebig oft zusammen (<see cref="IPanoramaStitchSession.ComposeAsync"/>); volle
 /// Auflösung rechnet <see cref="RenderAsync"/> aus dem Rezept ohne neues Ausrichten. Gerechnet wird im Hilfsprozess; das
 /// Ergebnis ist eine JPEG-Datei im Temp-Ordner des Katalogs (statt eines Pixelpuffers im Lumora-Prozess).
@@ -16,7 +16,11 @@ public interface IPanoramaStitcher
     Task<IPanoramaStitchSession> OpenSessionAsync(int threads, CancellationToken ct);
 
     /// <summary>Volle Auflösung (bzw. größte passende Stufe) in einem frischen Hilfsprozess.</summary>
-    Task<ComposeResult> RenderAsync(RenderRequestData request, Action<ProgressMessage>? progress, int threads, Action<ImagingWorkerProcess>? started, CancellationToken ct);
+    /// <param name="started">
+    /// Bekommt nach dem Start eine Funktion, die die Rechen-Threads ändert („Im Hintergrund weiterrechnen“: halbe Kerne, niedrige
+    /// Priorität — bei Hugin auch für dessen laufende Prozesse).
+    /// </param>
+    Task<ComposeResult> RenderAsync(RenderRequestData request, Action<ProgressMessage>? progress, int threads, Action<Action<int>>? started, CancellationToken ct);
 }
 
 /// <summary>Daten für <see cref="IPanoramaStitcher.RenderAsync"/>.</summary>
@@ -57,11 +61,11 @@ public sealed class WorkerPanoramaStitcher(IImagingWorkerHost host) : IPanoramaS
     public async Task<IPanoramaStitchSession> OpenSessionAsync(int threads, CancellationToken ct)
         => new Session(await host.StartAsync(threads, ct).ConfigureAwait(false));
 
-    public async Task<ComposeResult> RenderAsync(RenderRequestData request, Action<ProgressMessage>? progress, int threads, Action<ImagingWorkerProcess>? started, CancellationToken ct)
+    public async Task<ComposeResult> RenderAsync(RenderRequestData request, Action<ProgressMessage>? progress, int threads, Action<Action<int>>? started, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         await using var worker = await host.StartAsync(threads, ct).ConfigureAwait(false);
-        started?.Invoke(worker);
+        started?.Invoke(worker.SetThreads);
         var result = await worker.RunAsync<ComposeResult>(
             id => new RenderRequest
             {

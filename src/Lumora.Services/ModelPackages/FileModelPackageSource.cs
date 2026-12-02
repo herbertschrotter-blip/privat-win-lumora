@@ -51,7 +51,7 @@ public abstract class FileModelPackageSource : IModelPackageSource
     public Task<ModelPackageStatus> GetStatusAsync(CancellationToken ct) => Task.FromResult(ComputeStatus());
 
     /// <summary>Zustand ohne Prüfsummen: vorhanden, Größe, Prüf-Vermerk.</summary>
-    public ModelPackageStatus ComputeStatus()
+    public virtual ModelPackageStatus ComputeStatus()
     {
         var present = Definition.FileList.Where(f => File.Exists(PathOf(f))).ToList();
         var bytes = present.Sum(f => SafeLength(PathOf(f)));
@@ -93,7 +93,7 @@ public abstract class FileModelPackageSource : IModelPackageSource
 
     public abstract Task DownloadAsync(IProgress<ModelPackageProgress>? progress, CancellationToken ct);
 
-    public async Task<ModelVerifyResult> VerifyAsync(IProgress<ModelPackageProgress>? progress, CancellationToken ct)
+    public virtual async Task<ModelVerifyResult> VerifyAsync(IProgress<ModelPackageProgress>? progress, CancellationToken ct)
     {
         var bad = new List<string>();
         var present = Definition.FileList.Where(f => File.Exists(PathOf(f))).ToList();
@@ -121,7 +121,7 @@ public abstract class FileModelPackageSource : IModelPackageSource
             : new ModelVerifyResult(false, $"Stimmt nicht: {string.Join(", ", bad)}. „Laden…“ ersetzt die Dateien.", bad);
     }
 
-    public Task RemoveAsync(CancellationToken ct)
+    public virtual Task RemoveAsync(CancellationToken ct)
     {
         if (IsOverridden)
         {
@@ -158,7 +158,7 @@ public abstract class FileModelPackageSource : IModelPackageSource
     /// Vor dem Laden: hat die letzte Prüfung falsche Dateien gefunden oder ist eine ältere Version geladen („Update laden…“),
     /// werden alle eigenen Dateien neu geholt — die Anbieter überspringen sonst Dateien mit passender Größe.
     /// </summary>
-    internal void PrepareDownload()
+    internal virtual void PrepareDownload()
     {
         if (ReadManifest() is { } manifest && (!manifest.Ok || !string.Equals(manifest.Version, Definition.Version, StringComparison.Ordinal)))
         {

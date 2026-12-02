@@ -33,7 +33,7 @@ public sealed partial class ModelPackageItemViewModel : ObservableObject
         Name = d.Name;
         Purpose = d.Purpose;
         Group = d.Group;
-        VersionText = d.Group == ModelPackageGroup.Model ? $"Version {d.Version}" : d.Version;
+        VersionText = d.Group is ModelPackageGroup.Model or ModelPackageGroup.Program ? $"Version {d.Version}" : d.Version;
         LicenseText = d.License;
         LicenseRestricted = d.LicenseRestricted;
         SourceText = d.Origin.Name;
@@ -205,6 +205,7 @@ public sealed partial class ModelPackageItemViewModel : ObservableObject
         Lumora.Services.Enhance.EnhanceModelCatalog.FacesId => SymbolRegular.PersonSquare24,
         Lumora.Services.Enhance.EnhanceModelCatalog.ColorizeId => SymbolRegular.Color24,
         Lumora.Services.Enhance.EnhanceModelCatalog.InpaintId => SymbolRegular.Eraser24,
+        HuginPackage.Id => SymbolRegular.ImageMultiple24, // Hugin (Panorama-Programm, Stufe 3 Teil C)
         _ => group == ModelPackageGroup.Model ? SymbolRegular.BrainCircuit24 : SymbolRegular.Database24,
     };
 }

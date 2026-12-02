@@ -123,6 +123,13 @@ public sealed class MergeGalleryActions : IMergeResultActions
     /// <summary>Ergebnis-Marke bzw. „Öffnen“: Ergebnis und Quellen in der Lightbox, Ergebnis zuerst.</summary>
     public Task OpenResultAsync(int resultFileId, Window? owner) => OpenResultCoreAsync(resultFileId, startAtSources: false, owner);
 
+    /// <summary>„Modelle &amp; Daten…“ (Hugin laden): Einstellungen im Hauptfenster auf diesem Reiter.</summary>
+    public void OpenModelPackages()
+    {
+        _services.GetService<INavigationService>()?.NavigateTo(NavigationTags.SettingsModels);
+        Application.Current?.MainWindow?.Activate();
+    }
+
     /// <summary>Lightbox-Zeile „Quellen zeigen“: dieselbe Folge, Start beim ersten Einzelbild.</summary>
     public Task ShowSourcesAsync(int resultFileId, Window? owner) => OpenResultCoreAsync(resultFileId, startAtSources: true, owner);
 
@@ -158,7 +165,7 @@ public sealed class MergeGalleryActions : IMergeResultActions
         var recipe = MergeRecipe.FromJson(info.RecipeJson);
         var sources = info.Sources.Where(s => !s.Missing).OrderBy(s => s.Position).Select(s => s.FileId).ToList();
         var options = recipe?.Options is { } o ? o with { ColorBoost = recipe.ColorBoost, SphereForm = recipe.SphereForm } : null;
-        await StartAsync(new MergeStart(sources, albumId, albumName, options, info.SeriesId, resultFileId, recipe?.Format, recipe?.Size), owner).ConfigureAwait(true);
+        await StartAsync(new MergeStart(sources, albumId, albumName, options, info.SeriesId, resultFileId, recipe?.Format, recipe?.Size, recipe?.Tool), owner).ConfigureAwait(true);
     }
 
     // ------------------------------------------------------------------ Serien aus der Lightbox (Stufe 3 Teil B, Rest aus Stufe 2)

@@ -162,9 +162,9 @@ internal static class Stage3Measurement
 
     // ------------------------------------------------------------------ Sätze aus der Katalog-Kopie
 
-    private sealed record Set(string Label, int Projection, List<SourceSpec> Files, string? Reference);
+    internal sealed record Set(string Label, int Projection, List<SourceSpec> Files, string? Reference);
 
-    private static List<Set> LoadSets(string catalog)
+    internal static List<Set> LoadSets(string catalog)
     {
         var references = LoadReferences();
         var list = new List<Set>();
@@ -220,7 +220,7 @@ internal static class Stage3Measurement
     }
 
     /// <summary>Lokal und kein Platzhalter (Offline, RecallOnOpen, RecallOnDataAccess = nie öffnen).</summary>
-    private static bool IsLocal(string path)
+    internal static bool IsLocal(string path)
     {
         try
         {
@@ -286,7 +286,7 @@ internal static class Stage3Measurement
         public string? Small { get; set; }
     }
 
-    private static async Task<SetResult> RenderSetAsync(Set set, string outRoot, WireOutputFormat format, bool codec, int threads, bool keep, CancellationToken ct)
+    internal static async Task<SetResult> RenderSetAsync(Set set, string outRoot, WireOutputFormat format, bool codec, int threads, bool keep, CancellationToken ct)
     {
         var result = new SetResult { Label = set.Label + (codec ? "-raw-erweiterung" : string.Empty), Sources = set.Files.Count, Format = format.ToString() };
         var total = Stopwatch.StartNew();
@@ -425,7 +425,7 @@ internal static class Stage3Measurement
         Console.WriteLine($"  {sw.Elapsed.TotalSeconds,6:F1} s {p.Step,-9} {p.Index,3}/{p.Count,-3} Arbeitsspeicher {worker.WorkingSet64 / 1e9:F2} GB, privat {worker.PrivateMemorySize64 / 1e9:F2} GB, Spitze {worker.PeakWorkingSet64 / 1e9:F2} GB");
     }
 
-    private static Mat Load(string path)
+    internal static Mat Load(string path)
     {
         var bytes = File.ReadAllBytes(path);
         var m = Cv2.ImDecode(bytes, ImreadModes.Unchanged);

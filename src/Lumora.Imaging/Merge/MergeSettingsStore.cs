@@ -21,6 +21,9 @@ public interface IMergeSettingsStore
     /// <summary>Merkt Quelle, Format und Größe (Stufe 3; null = unverändert) — ohne die übrigen Einstellungen anzufassen.</summary>
     Task RememberChoicesAsync(MergeSourceChoice? source, MergeOutputFormat? format, MergeSize? size, CancellationToken ct = default)
         => Task.CompletedTask;
+
+    /// <summary>Merkt das Werkzeug (Stufe 3 Teil C: Lumora bzw. Hugin; Vorauswahl für Fenster und Stapel) — nur diesen Schlüssel.</summary>
+    Task RememberToolAsync(MergeTool tool, CancellationToken ct = default) => Task.CompletedTask;
 }
 
 /// <summary>
@@ -28,7 +31,8 @@ public interface IMergeSettingsStore
 /// (<c>Band</c> | <c>Full</c>, beim ersten Mal Band), <c>merge.location</c>, <c>merge.subfolder</c>, <c>merge.suffix.panorama</c>,
 /// <c>merge.jpegQuality</c>, <c>merge.copyTags</c>, <c>merge.copyRating</c>, <c>merge.droneOneUp</c>, <c>merge.colorBoost</c> (Prozent 0–150,
 /// beim ersten Mal 100); Stufe 3: <c>merge.source</c> (<c>Auto</c> | <c>Jpeg</c> | <c>Raw</c>, Standard Auto), <c>merge.format</c>
-/// (<c>Jpeg</c> | <c>Tiff16</c>, Standard Jpeg), <c>merge.size</c> (<c>Full</c> | <c>K16</c> | <c>K8</c>, Standard Full — Abnahme Nr. 11).
+/// (<c>Jpeg</c> | <c>Tiff16</c>, Standard Jpeg), <c>merge.size</c> (<c>Full</c> | <c>K16</c> | <c>K8</c>, Standard Full — Abnahme Nr. 11);
+/// Stufe 3 Teil C: <c>merge.tool</c> (<c>Lumora</c> | <c>Hugin</c>, Standard Lumora).
 /// </summary>
 public sealed class MergeSettingsStore(ILibraryContextFactory factory) : IMergeSettingsStore
 {
@@ -44,8 +48,9 @@ public sealed class MergeSettingsStore(ILibraryContextFactory factory) : IMergeS
     public const string SourceKey = "merge.source";
     public const string FormatKey = "merge.format";
     public const string SizeKey = "merge.size";
+    public const string ToolKey = "merge.tool";
 
-    private static readonly string[] Keys = [SphereFormKey, LocationKey, SubfolderKey, PanoramaSuffixKey, JpegQualityKey, CopyTagsKey, CopyRatingKey, DroneOneUpKey, ColorBoostKey, SourceKey, FormatKey, SizeKey];
+    private static readonly string[] Keys = [SphereFormKey, LocationKey, SubfolderKey, PanoramaSuffixKey, JpegQualityKey, CopyTagsKey, CopyRatingKey, DroneOneUpKey, ColorBoostKey, SourceKey, FormatKey, SizeKey, ToolKey];
 
     public async Task<MergeSettings> LoadAsync(CancellationToken ct = default)
     {
@@ -64,7 +69,8 @@ public sealed class MergeSettingsStore(ILibraryContextFactory factory) : IMergeS
             rows.TryGetValue(ColorBoostKey, out var c) && int.TryParse(c, NumberStyles.Integer, CultureInfo.InvariantCulture, out var boost) ? ClampBoost(boost) : d.ColorBoost,
             ReadEnum(rows, SourceKey, d.Source),
             ReadEnum(rows, FormatKey, d.Format),
-            ReadEnum(rows, SizeKey, d.Size));
+            ReadEnum(rows, SizeKey, d.Size),
+            ReadEnum(rows, ToolKey, d.Tool));
     }
 
     public async Task SaveAsync(MergeSettings settings, CancellationToken ct = default)
@@ -84,7 +90,14 @@ public sealed class MergeSettingsStore(ILibraryContextFactory factory) : IMergeS
         await UpsertAsync(ctx, SourceKey, settings.Source.ToString(), ct).ConfigureAwait(false);
         await UpsertAsync(ctx, FormatKey, settings.Format.ToString(), ct).ConfigureAwait(false);
         await UpsertAsync(ctx, SizeKey, settings.Size.ToString(), ct).ConfigureAwait(false);
+        await UpsertAsync(ctx, ToolKey, settings.Tool.ToString(), ct).ConfigureAwait(false);
         await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task RememberToolAsync(MergeTool tool, CancellationToken ct = default)
+    {
+        await using var ctx = factory.Create();
+        await UpsertAsync(ctx, ToolKey, tool.ToString(), ct).ConfigureAwait(false);
     }
 
     public async Task RememberChoicesAsync(MergeSourceChoice? source, MergeOutputFormat? format, MergeSize? size, CancellationToken ct = default)

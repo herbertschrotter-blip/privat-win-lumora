@@ -14,7 +14,8 @@ namespace Lumora.Merge;
 /// (Horizontstreifen | 2 : 1), Ablage (neben dem ersten Einzelbild | Unterordner; Drohnen-Ordner eine Ebene höher), Namenszusatz,
 /// JPEG-Qualität, Übernahme von Tags und Sternen/Favorit, Größe/Speichergrenze (Anzeige) und der Rechen-Prozess (OpenCV).
 /// Serien erkennen kam mit Stufe 2; Stufe 3 Teil B: Vorauswahl für Quelle (Automatisch / JPEG / RAW), Format (JPEG / TIFF 16 bit) und Größe
-/// (Voll / 16K / 8K) und der Zustand der Raw-Bilderweiterung. Änderungen werden sofort gespeichert (Settings-Tabelle des Katalogs,
+/// (Voll / 16K / 8K) und der Zustand der Raw-Bilderweiterung. Stufe 3 Teil C: Vorauswahl des Werkzeugs (Lumora / Hugin, gilt auch für den
+/// Stapel) und der Zustand von Hugin aus Modelle &amp; Daten. Änderungen werden sofort gespeichert (Settings-Tabelle des Katalogs,
 /// <c>merge.*</c>) — alle Schlüssel, auch die vom Fenster gemerkten.
 /// </summary>
 public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposable
@@ -174,6 +175,74 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
     /// <summary>true = vorhanden, false = fehlt, null = unbekannt.</summary>
     [ObservableProperty] private bool? _rawCodecFound;
 
+    // ---- Stufe 3 Teil C: Werkzeug und Hugin ------------------------------------------------------------------------------
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ToolLumora), nameof(ToolHugin))]
+    private MergeTool _tool = MergeTool.Lumora;
+
+    public bool ToolLumora
+    {
+        get => Tool == MergeTool.Lumora;
+        set => SetIf(value, () => Tool = MergeTool.Lumora);
+    }
+
+    public bool ToolHugin
+    {
+        get => Tool == MergeTool.Hugin;
+        set => SetIf(value, () => Tool = MergeTool.Hugin);
+    }
+
+    /// <summary>Hugin: „bereit · Version 2026.0.0“, „nicht geladen“, „unvollständig“ …</summary>
+    [ObservableProperty] private string _huginState = "wird geprüft…";
+
+    [ObservableProperty] private string _huginDetail = "eigenes Programm (GPL), über Modelle & Daten";
+
+    /// <summary>true = bereit, false = nicht bereit, null = unbekannt.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChooseHugin))]
+    private bool? _huginReady;
+
+    /// <summary>„Hugin“ als Vorauswahl wählbar (bereit oder schon gewählt — dann rechnet bis zum Laden die eigene Kette).</summary>
+    public bool CanChooseHugin => HuginReady == true || Tool == MergeTool.Hugin;
+
+    /// <summary>„Modelle &amp; Daten“ öffnen (gesetzt von der Seite: Reiter wechseln).</summary>
+    public Action? OpenModelPackages { get; set; }
+
+    [CommunityToolkit.Mvvm.Input.RelayCommand]
+    private void ShowModelPackages() => OpenModelPackages?.Invoke();
+
+    private async Task CheckHuginAsync()
+    {
+        try
+        {
+            var h = await _service.GetHuginStatusAsync().ConfigureAwait(true);
+            ApplyHugin(h);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            HuginReady = null;
+            HuginState = "unbekannt";
+            HuginDetail = ex.Message;
+        }
+    }
+
+    internal void ApplyHugin(Lumora.Imaging.Merge.Panorama.Hugin.HuginStatus h)
+    {
+        HuginReady = h.IsReady;
+        HuginState = h.State switch
+        {
+            Lumora.Imaging.Merge.Panorama.Hugin.HuginState.Ready => "bereit · Version " + (h.Version ?? "?"),
+            Lumora.Imaging.Merge.Panorama.Hugin.HuginState.NotInstalled => "nicht geladen",
+            Lumora.Imaging.Merge.Panorama.Hugin.HuginState.Broken => "unvollständig",
+            Lumora.Imaging.Merge.Panorama.Hugin.HuginState.BlockedHidden => "gesperrt",
+            _ => "nicht nutzbar",
+        };
+        HuginDetail = h.IsReady
+            ? "eigenes Programm (GPL), von Lumora nur aufgerufen" + (h.IsOverridden ? " · Ordner über eine Umgebungsvariable vorgegeben" : string.Empty)
+            : h.Reason ?? MergeTexts.HuginNotInstalled;
+    }
+
     private static void SetIf(bool value, Action set)
     {
         if (value)
@@ -214,6 +283,7 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
             Source = s.Source;
             Format = s.Format;
             Size = s.Size;
+            Tool = s.Tool;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -231,6 +301,7 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
             : "Volle Auflösung; reicht der Arbeitsspeicher nicht, die größte passende Stufe. Keine Kante über 65 500 px (JPEG).";
         IsLoaded = true;
         _ = CheckToolAsync();
+        _ = CheckHuginAsync();
         if (Series is not null)
         {
             await Series.RefreshAsync().ConfigureAwait(true); // Serien erkennen (Teil B 0.5.53)
@@ -292,6 +363,12 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
 
     partial void OnSizeChanged(MergeSize value) => ScheduleSave(0);
 
+    partial void OnToolChanged(MergeTool value)
+    {
+        OnPropertyChanged(nameof(CanChooseHugin));
+        ScheduleSave(0);
+    }
+
     private void ScheduleSave(int delayMs)
     {
         if (_loading)
@@ -341,10 +418,11 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
                 boost == _loaded.ColorBoost ? stored.ColorBoost : boost,
                 Source == _loaded.Source ? stored.Source : Source,
                 Format == _loaded.Format ? stored.Format : Format,
-                Size == _loaded.Size ? stored.Size : Size);
+                Size == _loaded.Size ? stored.Size : Size,
+                Tool == _loaded.Tool ? stored.Tool : Tool);
             await _service.SaveSettingsAsync(saved).ConfigureAwait(true);
             // Vergleichsstand = was die Seite zeigt (eine spätere Änderung auf der Seite ist eine Änderung gegenüber diesem Stand)
-            _loaded = saved with { SphereForm = sphere, ColorBoost = boost, Source = Source, Format = Format, Size = Size };
+            _loaded = saved with { SphereForm = sphere, ColorBoost = boost, Source = Source, Format = Format, Size = Size, Tool = Tool };
         }
         finally
         {

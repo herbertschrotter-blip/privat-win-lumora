@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Lumora.Domain.Enums;
 using Lumora.Imaging.Merge.Panorama;
+using Lumora.Imaging.Merge.Panorama.Hugin;
 using Lumora.Imaging.Protocol;
 using Lumora.Imaging.Protocol.Raw;
 using Lumora.Imaging.Worker;
@@ -43,6 +44,8 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
     private readonly IMessenger _messenger;
     private readonly ILogger _logger;
     private readonly IMergeInpainter? _inpainter;
+    private readonly IPanoramaStitcher? _hugin;
+    private readonly IHuginRuntime? _huginRuntime;
     private readonly SemaphoreSlim _availabilityLock = new(1, 1);
     private readonly Lock _sessionsLock = new();
     private readonly HashSet<MergePreviewSession> _sessions = [];
@@ -63,9 +66,13 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
         IForegroundWork? foreground = null,
         IMessenger? messenger = null,
         ILogger<MergeService>? logger = null,
-        IMergeInpainter? inpainter = null)
+        IMergeInpainter? inpainter = null,
+        IPanoramaStitcher? hugin = null,
+        IHuginRuntime? huginRuntime = null)
     {
         _inpainter = inpainter;
+        _hugin = hugin;
+        _huginRuntime = huginRuntime;
         _factory = factory;
         _host = host;
         _stitcher = stitcher;
@@ -84,6 +91,42 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
     internal IImagingWorkerHost Host => _host;
 
     internal IPanoramaStitcher Stitcher => _stitcher;
+
+    /// <summary>Werkzeug einer Sitzung (Stufe 3 Teil C): eigene Kette oder Hugin (nur wenn bereit, sonst Fehler mit Grund).</summary>
+    internal IPanoramaStitcher StitcherFor(MergeTool tool)
+    {
+        if (tool != MergeTool.Hugin)
+        {
+            return _stitcher;
+        }
+
+        var status = HuginStatusNow();
+        return status.IsReady && _hugin is not null ? _hugin : throw new MergeException(status.Reason ?? MergeTexts.HuginNotInstalled);
+    }
+
+    /// <summary>Hugin-Version für Rezept und Fertig-Ansicht.</summary>
+    internal string? HuginVersion => _huginRuntime?.GetStatus().Version;
+
+    /// <summary>
+    /// Zustand von Hugin; in der versteckten Bibliothek nur, solange belegt ist, dass Hugin nichts außerhalb des Containers schreibt
+    /// (ADR-0078 Punkt 13, Nachtrag 0.5.58).
+    /// </summary>
+    private HuginStatus HuginStatusNow()
+    {
+        if (_hugin is null || _huginRuntime is null)
+        {
+            return new HuginStatus(HuginState.NotInstalled, null, MergeTexts.HuginNotInstalled);
+        }
+
+        var status = _huginRuntime.GetStatus();
+        return status.IsReady && _storage.IsHidden && !HuginPanoramaStitcher.AllowedInHiddenLibrary
+            ? status with { State = HuginState.BlockedHidden, Reason = MergeTexts.HuginHidden }
+            : status;
+    }
+
+    public Task<HuginStatus> GetHuginStatusAsync(CancellationToken ct = default) => Task.Run(HuginStatusNow, ct);
+
+    public Task RememberToolAsync(MergeTool tool, CancellationToken ct = default) => _settings.RememberToolAsync(tool, ct);
 
     internal IFileOperationService FileOps => _fileOps;
 

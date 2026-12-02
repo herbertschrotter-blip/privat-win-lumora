@@ -67,6 +67,16 @@ public enum MergeOutputFormat
     Tiff16 = 1,
 }
 
+/// <summary>Werkzeug, das das Panorama rechnet (Stufe 3 Teil C, Abnahme 2026-11-18 Nr. 2).</summary>
+public enum MergeTool
+{
+    /// <summary>Eigene Kette auf OpenCV-Bausteinen (Standard).</summary>
+    Lumora = 0,
+
+    /// <summary>Hugin als eigenes Programm (aus Modelle &amp; Daten), zum Vergleich — etwa bei Felsen im Nahbereich.</summary>
+    Hugin = 1,
+}
+
 /// <summary>Größe des Ergebnisses (Stufe 3; Abnahme Nr. 11: voll ist Standard).</summary>
 public enum MergeSize
 {
@@ -207,6 +217,7 @@ public sealed record MergeOptions(
 /// „Nebenbei“ (Stapel, Stufe 2): ohne Vorrang vor dem Hintergrund, halbe Kerne und niedrige Priorität für Vorschau und Speichern —
 /// Lightbox und Galerie bleiben flüssig.
 /// </param>
+/// <param name="Tool">Werkzeug der Sitzung (Stufe 3 Teil C): ein Wechsel öffnet eine neue Vorschau-Sitzung.</param>
 public sealed record MergeRequest(
     IReadOnlyList<int> FileIds,
     MergeMethod Method = MergeMethod.Panorama,
@@ -214,7 +225,8 @@ public sealed record MergeRequest(
     int? SeriesId = null,
     bool AllowOnlineOnlyDownload = false,
     bool Quiet = false,
-    bool Background = false);
+    bool Background = false,
+    MergeTool Tool = MergeTool.Lumora);
 
 /// <summary>Ergebnis der Prüfung vor dem Speichern (Restfehler, Nahtgüte, Zuschnitthöhe) mit verständlichen Gründen.</summary>
 public sealed record MergeQuality(
@@ -227,6 +239,8 @@ public sealed record MergeQuality(
     int TotalImages);
 
 /// <summary>Eine fertige Vorschau (JPEG im Temp-Ordner des Katalogs, ≈ 4–6 MP).</summary>
+/// <param name="FullPeakBytes">Speicherspitze bei voller Auflösung laut Werkzeug (Hugin; 0 = aus den Quellen geschätzt).</param>
+/// <param name="Tool">Werkzeug, das die Vorschau gerechnet hat; <paramref name="ToolVersion"/> z. B. „2026.0.0“ bei Hugin.</param>
 public sealed record MergePreview(
     string ImagePath,
     int Width,
@@ -241,7 +255,10 @@ public sealed record MergePreview(
     IReadOnlyList<int> DroppedFileIds,
     TimeSpan Elapsed,
     MergePreviewFrame? Frame = null,
-    int RenderBits = 8)
+    int RenderBits = 8,
+    long FullPeakBytes = 0,
+    MergeTool Tool = MergeTool.Lumora,
+    string? ToolVersion = null)
 {
     /// <summary>Speichern nur, wenn die Prüfung bestanden ist (nie still speichern).</summary>
     public bool CanSave => Quality.Passed;
@@ -312,6 +329,7 @@ public sealed record MergeSaveOptions(
 /// <param name="Bits">Genauigkeit der Rechenkette (16 bei DNG-Quellen, sonst 8) — wie <see cref="MergeEstimate.Bits"/>; die Bittiefe der
 /// Datei folgt aus <paramref name="Format"/>.</param>
 /// <param name="Notes">Hinweise, u. a. „größte passende Größe“ (Code <c>size-reduced:memory</c> bzw. <c>size-reduced:jpeg-edge</c>).</param>
+/// <param name="Tool">Werkzeug („Hugin 2026.0.0“ bzw. „Lumora (eigene Kette)“ in der Fertig-Ansicht, Stufe 3 Teil C).</param>
 public sealed record MergeSaveResult(
     bool Success,
     int ResultFileId,
@@ -323,7 +341,9 @@ public sealed record MergeSaveResult(
     IReadOnlyList<MergeNote> Notes,
     string? Error,
     MergeOutputFormat Format = MergeOutputFormat.Jpeg,
-    int Bits = 8)
+    int Bits = 8,
+    MergeTool Tool = MergeTool.Lumora,
+    string? ToolVersion = null)
 {
     public static MergeSaveResult Failed(string error, IReadOnlyList<MergeNote>? notes = null) => new(false, 0, 0, null, 0, 0, 0, notes ?? [], error);
 }
@@ -400,7 +420,8 @@ public sealed record MergeSettings(
     int ColorBoost = MergeLimits.ColorBoostDefault,
     MergeSourceChoice Source = MergeSourceChoice.Auto,
     MergeOutputFormat Format = MergeOutputFormat.Jpeg,
-    MergeSize Size = MergeSize.Full)
+    MergeSize Size = MergeSize.Full,
+    MergeTool Tool = MergeTool.Lumora)
 {
     public const string DefaultSubfolder = "zusammengefügt";
     public const string DefaultPanoramaSuffix = "_panorama";

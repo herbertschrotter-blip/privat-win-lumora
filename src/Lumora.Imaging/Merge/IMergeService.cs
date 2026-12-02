@@ -1,3 +1,5 @@
+using Lumora.Imaging.Merge.Panorama.Hugin;
+
 namespace Lumora.Imaging.Merge;
 
 /// <summary>Wie eine Quelle gelesen wurde (Stufe 3): Datei, Leseweg, Genauigkeit beim Speichern, volle Maße, Rückfallgrund (Code).</summary>
@@ -48,6 +50,16 @@ public interface IMergeService
     /// <summary>Nur Quelle, Format bzw. Größe merken (Stufe 3, Fenster; null = unverändert).</summary>
     Task RememberChoicesAsync(MergeSourceChoice? source, MergeOutputFormat? format, MergeSize? size, CancellationToken ct = default)
         => Task.CompletedTask;
+
+    /// <summary>Nur das Werkzeug merken (Stufe 3 Teil C; Vorauswahl für Fenster und Stapel).</summary>
+    Task RememberToolAsync(MergeTool tool, CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// „Mit Hugin rechnen“ (Stufe 3 Teil C): bereit (Paket aus Modelle &amp; Daten, alle Werkzeuge, Pfade für Hugin geeignet) mit Version,
+    /// sonst der Grund. Ohne Hugin-Anbindung: nicht geladen.
+    /// </summary>
+    Task<HuginStatus> GetHuginStatusAsync(CancellationToken ct = default)
+        => Task.FromResult(new HuginStatus(HuginState.NotInstalled, null, MergeTexts.HuginNotInstalled));
 
     /// <summary>
     /// „Lücken mit LaMa füllen“ (Stufe 3 Teil B): ist das Modell „Entfernen“ aus „Foto verbessern“ geladen? Ohne Modell füllt der

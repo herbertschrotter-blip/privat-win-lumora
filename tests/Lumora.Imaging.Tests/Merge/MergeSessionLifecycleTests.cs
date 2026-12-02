@@ -311,7 +311,7 @@ public sealed class MergeSessionLifecycleTests : IAsyncLifetime
 
         public Task<IPanoramaStitchSession> OpenSessionAsync(int threads, CancellationToken ct) => Task.FromResult<IPanoramaStitchSession>(new Session(this));
 
-        public async Task<ComposeResult> RenderAsync(RenderRequestData request, Action<ProgressMessage>? progress, int threads, Action<ImagingWorkerProcess>? started, CancellationToken ct)
+        public async Task<ComposeResult> RenderAsync(RenderRequestData request, Action<ProgressMessage>? progress, int threads, Action<Action<int>>? started, CancellationToken ct)
         {
             Renders.Add(request.Settings);
             RenderRunning = true;

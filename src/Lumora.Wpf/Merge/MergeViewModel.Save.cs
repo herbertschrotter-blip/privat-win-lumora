@@ -24,6 +24,11 @@ public sealed partial class MergeViewModel
     private static readonly WorkerStep[] SaveSteps =
         [WorkerStep.Load, WorkerStep.Exposure, WorkerStep.Seams, WorkerStep.Deghost, WorkerStep.Warp, WorkerStep.Blend, WorkerStep.Finish, WorkerStep.Write];
 
+    /// <summary>Schritte mit Hugin (Stufe 3 Teil C): vorbereiten, nona, enblend, Lumora-Nachbearbeitung, schreiben.</summary>
+    private static readonly WorkerStep[] HuginSaveSteps = [WorkerStep.Load, WorkerStep.Warp, WorkerStep.Blend, WorkerStep.Finish, WorkerStep.Write];
+
+    private WorkerStep[] CurrentSaveSteps => _tool == MergeTool.Hugin ? HuginSaveSteps : SaveSteps;
+
     private MergeSaveResult? _saved;
 
     [ObservableProperty] private string _saveTitle = string.Empty;
@@ -69,15 +74,15 @@ public sealed partial class MergeViewModel
 
         _saveStarted = DateTime.UtcNow;
         var count = CheckedIds.Count - preview.DroppedFileIds.Count;
-        SaveTitle = string.Create(De, $"{MergeTexts.Method(MergeMethod.Panorama)} zusammenfügen · {count:N0} Fotos");
+        SaveTitle = string.Create(De, $"{MergeTexts.Method(MergeMethod.Panorama)} zusammenfügen · {count:N0} Fotos") + (_tool == MergeTool.Hugin ? " · mit " + (_hugin?.DisplayName ?? "Hugin") : string.Empty);
         SaveSubtitle = MergeTexts.Projection(preview.Projection)
                        + (preview.Projection == PanoramaProjection.Spherical360 ? " · " + MergeTexts.SphereForm(preview.SphereForm) : string.Empty)
                        + " · " + (Sizes.FirstOrDefault(s => s.IsSelected)?.Title ?? "Volle Auflösung") + " · " + MergeTexts.Format(Format)
                        + (ResolvedRaw ? " aus RAW" : string.Empty) + " · mit Vorrang (Hintergrund wartet)";
         Steps.Clear();
-        foreach (var step in SaveSteps)
+        foreach (var step in CurrentSaveSteps)
         {
-            Steps.Add(new MergeStepItem(MergeTexts.Step(step)));
+            Steps.Add(new MergeStepItem(MergeTexts.Step(step) + (_tool == MergeTool.Hugin && step is WorkerStep.Warp or WorkerStep.Blend ? " (Hugin)" : string.Empty)));
         }
 
         Steps.Add(new MergeStepItem("Eintragen (Datei, Katalog" + (HasAlbum && AlsoAlbum ? $", Album „{_start.AlbumName}“" : string.Empty) + ")"));
@@ -131,7 +136,7 @@ public sealed partial class MergeViewModel
         }
 
         SaveFraction = progress.Fraction;
-        var index = Array.IndexOf(SaveSteps, progress.Step);
+        var index = Array.IndexOf(CurrentSaveSteps, progress.Step);
         for (var i = 0; i < Steps.Count; i++)
         {
             var step = Steps[i];
@@ -167,6 +172,7 @@ public sealed partial class MergeViewModel
                                                 + (result.Scale < 0.999 ? string.Create(De, $" ({Math.Round(result.Scale * 100):0} %)") : string.Empty)));
         DoneRows.Add(new MergeInfoRow("Format", DoneFormatText(result)));
         DoneRows.Add(new MergeInfoRow("Quelle", DoneSourceText(result)));
+        DoneRows.Add(new MergeInfoRow("Werkzeug", MergeTexts.ToolName(result.Tool, result.ToolVersion)));
         DoneRows.Add(new MergeInfoRow("Aufnahmeart", MergeTexts.Projection(preview.Projection)
                                                       + (preview.Projection == PanoramaProjection.Spherical360 ? " · " + MergeTexts.SphereForm(preview.SphereForm) : string.Empty)));
         DoneRows.Add(new MergeInfoRow("Aufnahme", "Zeit und Kamera vom ersten Bild mit Angabe, Ort samt Höhe vom ersten mit Ort"));

@@ -71,4 +71,19 @@ public sealed class MergeSettingsStoreTests : IAsyncLifetime
         loaded = await store.LoadAsync();
         (loaded.Source, loaded.Format, loaded.Size).Should().Be((MergeSourceChoice.Raw, MergeOutputFormat.Jpeg, MergeSize.K8));
     }
+
+    [Fact]
+    public async Task Werkzeug_ist_Lumora_und_laesst_sich_einzeln_merken()
+    {
+        var store = new MergeSettingsStore(_fx.ContextFactory);
+        (await store.LoadAsync()).Tool.Should().Be(MergeTool.Lumora, "die eigene Kette ist Standard (Abnahme Nr. 2)");
+
+        await store.SaveAsync(MergeSettings.Default with { ColorBoost = 70 });
+        await store.RememberToolAsync(MergeTool.Hugin);
+        var loaded = await store.LoadAsync();
+        (loaded.Tool, loaded.ColorBoost).Should().Be((MergeTool.Hugin, 70));
+
+        await store.SaveAsync(loaded with { Tool = MergeTool.Lumora });
+        (await store.LoadAsync()).Tool.Should().Be(MergeTool.Lumora);
+    }
 }

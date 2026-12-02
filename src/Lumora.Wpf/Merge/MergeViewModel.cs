@@ -25,6 +25,11 @@ public interface IMergeResultActions
     /// <summary>Ergebnis und Quellen in der Lightbox (Ergebnis zuerst).</summary>
     Task OpenResultAsync(int resultFileId, Window? owner);
 
+    /// <summary>Einstellungen › Modelle &amp; Daten im Hauptfenster öffnen (Hugin laden, Stufe 3 Teil C).</summary>
+    void OpenModelPackages()
+    {
+    }
+
     /// <summary>Galerie mit dem Ergebnis als Bedingung.</summary>
     Task ShowInGalleryAsync(int resultFileId, string name);
 
@@ -181,7 +186,7 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty] private string _sourceSummary = string.Empty;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSetup), nameof(IsSaving), nameof(IsDone), nameof(OptionsEnabled), nameof(CanUseInpaint))]
+    [NotifyPropertyChangedFor(nameof(IsSetup), nameof(IsSaving), nameof(IsDone), nameof(OptionsEnabled), nameof(CanUseInpaint), nameof(CanUseHugin))]
     [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(DiscardCommand))]
     private MergePhase _phase;
 
@@ -196,7 +201,7 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>Gesperrt (gemischte Bibliotheken, OpenCV fehlt).</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(OptionsEnabled), nameof(CanUseInpaint))]
+    [NotifyPropertyChangedFor(nameof(OptionsEnabled), nameof(CanUseInpaint), nameof(CanUseHugin))]
     [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
     private bool _isLocked;
 
@@ -368,6 +373,7 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
 
             _settings = await _service.LoadSettingsAsync(_life.Token).ConfigureAwait(true);
             ApplyStartOptions();
+            await LoadToolAsync().ConfigureAwait(true); // Stufe 3 Teil C: „Mit Hugin rechnen“ (Vorauswahl, Zustand)
             _ = CheckInpaintAsync(); // Stufe 3: „Lücken mit LaMa füllen“ nur mit geladenem Modell
             var version = ++_analysisVersion;
             var analysis = await _service.AnalyzeAsync(_start.FileIds, _source, _life.Token).ConfigureAwait(true);
@@ -800,7 +806,7 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
         IMergePreviewSession session;
         try
         {
-            session = _service.OpenPreviewSession(new MergeRequest(ids, MergeMethod.Panorama, options, _start.SeriesId, _allowOnlineOnly));
+            session = _service.OpenPreviewSession(new MergeRequest(ids, MergeMethod.Panorama, options, _start.SeriesId, _allowOnlineOnly, Tool: _tool));
         }
         catch (MergeException ex)
         {

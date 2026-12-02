@@ -19,6 +19,7 @@ namespace Lumora.Imaging.Tests.Series;
 /// vorhandenes Ergebnis wird zugeordnet, inkrementell nach Ordner-Signatur, Benutzerzustand bleibt über „neu erkennen“; dazu die
 /// Abfragen und Aktionen für Teil B (<see cref="SeriesService"/>) und der Vorrang im Planer.
 /// </summary>
+[Collection(SoloTestCollection.Name)]
 public sealed class SeriesIndexServiceTests : IAsyncLifetime
 {
     private static readonly DateTime T0 = SeriesTestData.T0;

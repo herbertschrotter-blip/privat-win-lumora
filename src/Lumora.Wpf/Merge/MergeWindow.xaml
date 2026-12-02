@@ -358,6 +358,20 @@
                         <StackPanel>
                             <TextBlock Text="Panorama" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
 
+                            <!-- Werkzeug (Stufe 3 Teil C, Abnahme Nr. 2): „Mit Hugin rechnen“ nur mit Hugin aus Modelle & Daten; ein Wechsel richtet neu aus -->
+                            <TextBlock Style="{StaticResource SectionHead}" Text="WERKZEUG" />
+                            <StackPanel AutomationProperties.AutomationId="MergeTool" AutomationProperties.Name="Werkzeug">
+                                <CheckBox IsChecked="{Binding UseHugin}" IsEnabled="{Binding CanUseHugin}" FontSize="12" AutomationProperties.AutomationId="MergeUseHugin"
+                                          AutomationProperties.Name="{Binding HuginText}" AutomationProperties.HelpText="{Binding HuginHint}"
+                                          ToolTipService.ShowOnDisabled="True" ToolTip="{Binding HuginHint}">
+                                    <TextBlock Text="{Binding HuginText}" TextWrapping="Wrap" />
+                                </CheckBox>
+                                <TextBlock Style="{StaticResource Small}" Margin="0,2,0,0" Text="{Binding HuginHint}" AutomationProperties.AutomationId="MergeHuginHint" />
+                                <TextBlock Margin="0,2,0,0" FontSize="11" Visibility="{Binding ShowHuginLink, Converter={StaticResource BoolToVis}}">
+                                    <Hyperlink Command="{Binding OpenModelPackagesCommand}" AutomationProperties.AutomationId="MergeHuginModels">Modelle &amp; Daten…</Hyperlink>
+                                </TextBlock>
+                            </StackPanel>
+
                             <!-- Quelle (Stufe 3 Teil B): ein Wechsel liest andere Dateien — neue Analyse, neue Vorschau-Sitzung -->
                             <TextBlock Style="{StaticResource SectionHead}" Text="QUELLE" />
                             <StackPanel AutomationProperties.AutomationId="MergeSource" AutomationProperties.Name="Quelle">
@@ -409,6 +423,8 @@
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate DataType="{x:Type local:MergeProjectionItem}">
                                         <Button x:Name="Tile" Margin="0,0,6,6" Padding="8,6" HorizontalContentAlignment="Stretch" BorderThickness="1"
+                                                IsEnabled="{Binding IsAvailable}" ToolTipService.ShowOnDisabled="True" ToolTip="{Binding UnavailableReason}"
+                                                AutomationProperties.HelpText="{Binding UnavailableReason, TargetNullValue=''}"
                                                 AutomationProperties.Name="{Binding Title}"
                                                 Background="{DynamicResource ControlFillColorDefaultBrush}"
                                                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
@@ -534,13 +550,6 @@
                                 <StackPanel>
                                     <TextBlock Text="Danach hochskalieren · kommt später" FontSize="12" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                                     <TextBlock Style="{StaticResource Small}" Text="Nur nach dem Zusammenfügen, gedämpft, mit dem Modell aus „Foto verbessern“ (Stufe 4)." />
-                                </StackPanel>
-                            </Border>
-                            <Border Margin="0,6,0,0" CornerRadius="6" Padding="8,6" Opacity="0.55" BorderThickness="1" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                                    AutomationProperties.Name="{Binding HuginText, Mode=OneTime}">
-                                <StackPanel>
-                                    <TextBlock Text="{Binding HuginText, Mode=OneTime}" FontSize="12" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                                    <TextBlock Style="{StaticResource Small}" Text="Zum Vergleich, etwa bei Felsen im Nahbereich — als eigenes Programm über „Modelle &amp; Daten“ (Stufe 3 Teil C)." />
                                 </StackPanel>
                             </Border>
                         </StackPanel>

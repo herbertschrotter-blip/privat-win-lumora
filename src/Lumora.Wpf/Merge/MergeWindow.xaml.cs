@@ -23,6 +23,8 @@ public sealed partial class MergeWindow : Shell.Dialogs.AppFluentWindow
         viewModel.Owner = () => this;
         viewModel.CloseRequested += OnCloseRequested;
         Loaded += async (_, _) => await viewModel.LoadAsync().ConfigureAwait(true);
+        // zurück aus Modelle & Daten (Hugin geladen bzw. entfernt): „Mit Hugin rechnen“ neu prüfen
+        Activated += async (_, _) => await viewModel.RefreshHuginAsync().ConfigureAwait(true);
         Closing += OnClosing;
         Closed += OnClosed;
     }

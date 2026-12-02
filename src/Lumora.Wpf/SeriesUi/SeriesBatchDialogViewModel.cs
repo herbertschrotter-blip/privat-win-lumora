@@ -127,6 +127,9 @@ public sealed partial class SeriesBatchDialogViewModel : ObservableObject
     /// <summary>„Aus RAW: 38 von 38 Serien als DNG (eigene 16-bit-Entwicklung) · Quelle „Automatisch“ (Einstellungen)“.</summary>
     [ObservableProperty] private string _sourceText = string.Empty;
 
+    /// <summary>Werkzeug des Stapels aus der Vorauswahl (Stufe 3 Teil C): „Werkzeug: Hugin 2026.0.0“ bzw. eigene Kette, ggf. mit Grund.</summary>
+    [ObservableProperty] private string _toolText = string.Empty;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsFormatJpeg), nameof(IsFormatTiff))]
     private MergeOutputFormat _format = MergeOutputFormat.Jpeg;
@@ -267,6 +270,8 @@ public sealed partial class SeriesBatchDialogViewModel : ObservableObject
         Format = _plannedFormat = plan.Format;
         Size = _plannedSize = plan.Size;
         SourceText = DescribeSource(plan, Mergeable);
+        ToolText = "Werkzeug: " + (plan.ToolName ?? MergeTexts.ToolName(plan.Tool, null)) + " (Vorauswahl aus den Einstellungen)"
+                   + (plan.ToolNote is { } note ? " — " + note : string.Empty);
         UpdateEstimate();
     }
 
@@ -284,7 +289,8 @@ public sealed partial class SeriesBatchDialogViewModel : ObservableObject
         }
 
         // RAW: Lesen und Entwickeln der DNG dauert länger (Nachtrag 0.5.56 Nr. 16: ≈ 150 s statt ≈ 80 s je Kugel) — nur für deren Fotos
-        var priority = TimeSpan.FromSeconds(SeriesBatchMerge.PerPhoto.TotalSeconds * (plan.Photos + 0.4 * Math.Min(plan.FromRawPhotos, plan.Photos)));
+        var priority = TimeSpan.FromSeconds(SeriesBatchMerge.PerPhoto.TotalSeconds * (plan.Photos + 0.4 * Math.Min(plan.FromRawPhotos, plan.Photos))
+                                            * (plan.Tool == MergeTool.Hugin ? SeriesBatchMerge.HuginFactor : 1));
         var aside = priority * 2;
         EstimateText = string.Create(De,
             $"{plan.Photos:N0} Fotos · Zeit ≈ {SeriesTexts.Duration(priority)} mit Vorrang · ≈ {SeriesTexts.Duration(aside)} nebenbei · {MergeTexts.Format(Format)}, {MergeTexts.Size(Size)} · Ablage je Serie neben dem ersten Einzelbild, übrige Einstellungen aus „Zusammenfügen“");
@@ -305,7 +311,7 @@ public sealed partial class SeriesBatchDialogViewModel : ObservableObject
 
         // Format und Größe nur mitgeben, wenn umgestellt — sonst gelten die Einstellungen (wie ein Lauf aus dem Fenster)
         Result = new SeriesBatchRequest(built, Background, projections.Count == 0 ? null : projections, AllowOnlineOnlyDownload,
-            Format == _plannedFormat ? null : Format, Size == _plannedSize ? null : Size);
+            Format == _plannedFormat ? null : Format, Size == _plannedSize ? null : Size, _plan?.Tool);
         CloseRequested?.Invoke(this, EventArgs.Empty);
     }
 

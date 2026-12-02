@@ -21,6 +21,8 @@ public sealed record MergeRecipeSource(int FileId, int Position);
 /// Stufe 3 Teil B: <see cref="RawSources"/> (als RAW gelesene Quellen, davon <see cref="DngSources"/> mit eigener 16-bit-Entwicklung) und
 /// <see cref="Bits"/> (Genauigkeit der Rechenkette) für die
 /// Lightbox-Info „Quelle“ und „Format“; fehlen sie (ältere Rezepte), gilt JPEG bzw. 16 bit nur mit <see cref="Development"/>.
+/// Stufe 3 Teil C: <see cref="Tool"/> (null = eigene Kette) und <see cref="ToolVersion"/> („2026.0.0“ bei Hugin); die Ausrichtung steht dann
+/// als Hugin-Projekt in <c>Alignment.Hugin</c>.
 /// </summary>
 public sealed record MergeRecipe(
     int Version,
@@ -38,7 +40,9 @@ public sealed record MergeRecipe(
     MergeSize Size = MergeSize.Full,
     int RawSources = 0,
     int Bits = 0,
-    int DngSources = 0)
+    int DngSources = 0,
+    MergeTool? Tool = null,
+    string? ToolVersion = null)
 {
     public const int CurrentVersion = 1;
 

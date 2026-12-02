@@ -876,6 +876,21 @@ public sealed class MergeUiTests : IDisposable
 
         public Task<bool> IsInpaintModelReadyAsync(CancellationToken ct = default) => Task.FromResult(InpaintReady);
 
+        // ---- Stufe 3 Teil C: Hugin ---------------------------------------------------------------------------------
+
+        public Lumora.Imaging.Merge.Panorama.Hugin.HuginStatus Hugin { get; set; } = new(Lumora.Imaging.Merge.Panorama.Hugin.HuginState.NotInstalled, null, MergeTexts.HuginNotInstalled);
+
+        public List<MergeTool> RememberedTools { get; } = [];
+
+        public Task<Lumora.Imaging.Merge.Panorama.Hugin.HuginStatus> GetHuginStatusAsync(CancellationToken ct = default) => Task.FromResult(Hugin);
+
+        public Task RememberToolAsync(MergeTool tool, CancellationToken ct = default)
+        {
+            RememberedTools.Add(tool);
+            Settings = Settings with { Tool = tool };
+            return Task.CompletedTask;
+        }
+
         public Task<MergeAnalysis> AnalyzeAsync(IReadOnlyList<int> fileIds, CancellationToken ct = default)
         {
             var methods = Enum.GetValues<MergeMethod>().Select(m => m == MergeMethod.Panorama
@@ -1015,7 +1030,7 @@ public sealed class MergeUiTests : IDisposable
 
             var tiff = options?.Format == MergeOutputFormat.Tiff16;
             return new MergeSaveResult(true, 77, 5, Path.Combine(root, tiff ? "IMG_0001_panorama.tif" : "IMG_0001_panorama.jpg"), 2000, 800, 1, [], null,
-                options?.Format ?? MergeOutputFormat.Jpeg, owner.Bits);
+                options?.Format ?? MergeOutputFormat.Jpeg, owner.Bits, Request.Tool, Request.Tool == MergeTool.Hugin ? owner.Hugin.Version : null);
         }
 
         public void ReleaseSave() => _release.TrySetResult();

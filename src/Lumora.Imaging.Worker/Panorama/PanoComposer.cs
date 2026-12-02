@@ -81,14 +81,14 @@ internal sealed class PanoComposer
     private const double DeghostBandPx = 96, FlowScale = 0.5;
 
     /// <summary>Höchste Höhe des Horizontstreifens der Kugel (Grad): 360° / 80° = 4,5 : 1.</summary>
-    private const double MaxBandDeg = 80;
+    internal const double MaxBandDeg = 80;
 
     /// <summary>
     /// Ist das gedeckte Band höher als <see cref="MaxBandDeg"/> und läge der Horizont im oben beginnenden Streifen unter der Mitte,
     /// liegt er stattdessen bei diesem Anteil der Streifenhöhe von oben — wie bei den Drohnen-Streifen (+33° … −45°). Bis 0.5.49
     /// begann der Streifen immer ganz oben: bei steil nach oben geneigter zweiter Reihe wäre er überwiegend Himmel.
     /// </summary>
-    private const double BandHorizonShare = 0.42;
+    internal const double BandHorizonShare = 0.42;
 
     /// <summary>Zylinder (Mercator-Teilung) höchstens bis zu dieser Breite (Grad) über bzw. unter dem Horizont (0.5.50).</summary>
     internal const double MaxCylinderDeg = 55;
@@ -1450,7 +1450,7 @@ internal sealed class PanoComposer
     }
 
     /// <summary>Kleine Löcher und Kerben der Maske schließen (nur „Lücken füllen“, „Ungeschnitten“ und 2 : 1-Kugel).</summary>
-    private static void Close(Mat mask)
+    internal static void Close(Mat mask)
     {
         using var k5 = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(5, 5));
         Cv2.MorphologyEx(mask, mask, MorphTypes.Close, k5);
@@ -1463,7 +1463,7 @@ internal sealed class PanoComposer
     /// Deckung abzüglich Sicherheitsrand: Erosion mit ungedecktem Rand (auch an den Leinwandkanten); bei der 360°-Kugel laufen
     /// linker und rechter Rand ineinander und werden dort nicht beschnitten.
     /// </summary>
-    private static Mat SafeCoverage(Mat raw, int margin, bool wraps)
+    internal static Mat SafeCoverage(Mat raw, int margin, bool wraps)
     {
         using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(2 * margin + 1, 2 * margin + 1));
         var safe = new Mat();
@@ -1486,7 +1486,7 @@ internal sealed class PanoComposer
     }
 
     /// <summary>Ungedeckte Pixel der Maske im Ausschnitt.</summary>
-    private static long CountUncovered(Mat raw, Rect crop)
+    internal static long CountUncovered(Mat raw, Rect crop)
     {
         if (crop.Width <= 0 || crop.Height <= 0)
         {
@@ -1498,7 +1498,7 @@ internal sealed class PanoComposer
     }
 
     /// <summary>360°: das längste Band an Zeilen, die über die ganze Breite gedeckt sind.</summary>
-    private static Rect Crop360(Mat mask)
+    internal static Rect Crop360(Mat mask)
     {
         int best = 0, bestStart = 0, cur = 0, curStart = 0;
         int rows = mask.Rows, cols = mask.Cols;
@@ -1538,7 +1538,7 @@ internal sealed class PanoComposer
     /// Größtes achsparalleles Rechteck innerhalb der Maske (auf ≤ 1/8 verkleinert, nur voll gedeckte Blöcke, Histogramm-Stapel);
     /// die Kanten zieht danach <see cref="TrimToCovered"/> pixelgenau nach.
     /// </summary>
-    private static Rect CropInner(Mat mask)
+    internal static Rect CropInner(Mat mask)
     {
         var f = Math.Max(1, Math.Min(8, Math.Min(mask.Cols, mask.Rows) / 64));
         using var small = new Mat();

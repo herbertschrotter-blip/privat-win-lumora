@@ -71,6 +71,12 @@
                         <TextBlock Text="{Binding SourceText}" TextWrapping="Wrap" FontSize="12" MaxWidth="580" AutomationProperties.AutomationId="SeriesBatchSource"
                                    Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                     </StackPanel>
+                    <!-- Stufe 3 Teil C: Werkzeug aus der Vorauswahl -->
+                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                        <ui:SymbolIcon Symbol="Wrench24" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Top" />
+                        <TextBlock Text="{Binding ToolText}" TextWrapping="Wrap" FontSize="12" MaxWidth="580" AutomationProperties.AutomationId="SeriesBatchTool"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    </StackPanel>
                     <Grid Margin="22,8,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="90" />

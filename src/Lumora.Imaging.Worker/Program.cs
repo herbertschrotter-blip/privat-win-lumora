@@ -143,6 +143,8 @@ internal static class Program
                         RenderRequest r => jobs.Render(r, Progress, ct),
                         FillRequest f => jobs.Fill(f, Progress, ct), // Stufe 3: gefüllte Ausschnitte (LaMa) einsetzen
                         CapabilitiesRequest c => jobs.Capabilities(c),
+                        PrepareRequest p => jobs.Prepare(p, Progress, ct), // Stufe 3 Teil C: Quellen für Hugin
+                        FinishRequest f => jobs.Finish(f, Progress, ct), // Stufe 3 Teil C: Lumora-Nachbearbeitung des Hugin-Panoramas
                         OverlapRequest o => Series.OverlapJob.Run(o, Progress, ct), // Serien-Erkennung, Stufe C (0.5.52)
                         DebugRequest { Action: "hang" } => Hang(),
                         DebugRequest { Action: "native-threads" } n => new ReadyMessage { Id = n.Id, ProtocolVersion = WorkerProtocol.Version, OpenCvVersion = Cv2.GetVersionString() ?? string.Empty, Threads = WorkerThreads.Native },

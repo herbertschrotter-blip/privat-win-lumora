@@ -196,7 +196,7 @@ internal sealed class MergePreviewSession : IMergePreviewSession
     {
         var activity = Request.Quiet ? null : _owner.Activities?.Start(new ActivityStartInfo(
             Lumora.Services.Activity.ActivityKind.Merge,
-            "Zusammenfügen – Vorschau",
+            Request.Tool == MergeTool.Hugin ? "Zusammenfügen mit Hugin – Vorschau" : "Zusammenfügen – Vorschau",
             string.Create(CultureInfo.GetCultureInfo("de-DE"), $"{_specs.Count:N0} Fotos"),
             UserInitiated: true,
             KeepInRecent: false,
@@ -217,7 +217,7 @@ internal sealed class MergePreviewSession : IMergePreviewSession
                     if (stitch is null || !stitch.IsAlive)
                     {
                         await DisposeStitchAsync().ConfigureAwait(false);
-                        stitch = await _owner.Stitcher.OpenSessionAsync(Request.Background ? BackgroundCpu.MaxThreads : Environment.ProcessorCount, token).ConfigureAwait(false);
+                        stitch = await _owner.StitcherFor(Request.Tool).OpenSessionAsync(Request.Background ? BackgroundCpu.MaxThreads : Environment.ProcessorCount, token).ConfigureAwait(false);
                         _stitch = stitch;
                         if (Volatile.Read(ref _disposed) != 0)
                         {
@@ -243,7 +243,9 @@ internal sealed class MergePreviewSession : IMergePreviewSession
                 var path = Path.Combine(_workDir, $"preview-{number:000}.jpg");
                 var framePath = options.Crop == MergeCrop.Straight ? Path.Combine(_workDir, $"frame-{number:000}.jpg") : null;
                 composed = await stitch.ComposeAsync(Spec(options, preview: true), path, 85, p => Report(p, saving: false, estimating: false, activity), token, framePath).ConfigureAwait(false);
-                if (composed.Check.Passed || !allowRetry || attempt >= ComposeRetries || !composed.Check.Problems.Any(p => p is "crop-height" or "crop-size" or "tilted" or "residual" or "seams" or "misplaced"))
+                // Hugin richtet ohne Startwert aus: eine Wiederholung brächte dasselbe Ergebnis (Stufe 3 Teil C)
+                if (composed.Check.Passed || !allowRetry || Request.Tool == MergeTool.Hugin || attempt >= ComposeRetries
+                    || !composed.Check.Problems.Any(p => p is "crop-height" or "crop-size" or "tilted" or "residual" or "seams" or "misplaced"))
                 {
                     break;
                 }
@@ -306,8 +308,14 @@ internal sealed class MergePreviewSession : IMergePreviewSession
             dropped,
             elapsed,
             r.Frame is { } f ? new MergePreviewFrame(f.Path, f.Width, f.Height, f.CropX, f.CropY, f.CropWidth, f.CropHeight) : null,
-            RenderBits);
+            RenderBits,
+            Request.Tool == MergeTool.Hugin ? r.FullPeakBytes : 0,
+            Request.Tool,
+            Request.Tool == MergeTool.Hugin ? _estimate?.Alignment.Hugin?.ToolVersion : null);
     }
+
+    /// <summary>Version des Werkzeugs (Hugin: aus der Ausrichtung), sonst null.</summary>
+    private string? ToolVersion => Request.Tool == MergeTool.Hugin ? _estimate?.Alignment.Hugin?.ToolVersion ?? _owner.HuginVersion : null;
 
     /// <summary>Genauigkeit beim Speichern: 16 bit, sobald eine Quelle selbst entwickelt wird (DNG).</summary>
     private int RenderBits => _estimate?.Sources.Any(s => s.Bits == 16) == true ? 16 : 8;
@@ -367,9 +375,29 @@ internal sealed class MergePreviewSession : IMergePreviewSession
         var pick = sizes.First(s => s.Size == chosen);
         var sourceMp = SourcePixels() / 1e6;
         var outMp = pick.Width * (double)pick.Height / 1e6;
-        var seconds = 8 + 0.15 * sourceMp * pick.Scale * pick.Scale * (bits == 16 ? 1.4 : 1) + 0.2 * outMp;
+        var seconds = Request.Tool == MergeTool.Hugin
+            ? HuginSeconds(sourceMp, outMp, bits, UsedSourceCount(), HuginCanvasShare(current))
+            : 8 + 0.15 * sourceMp * pick.Scale * pick.Scale * (bits == 16 ? 1.4 : 1) + 0.2 * outMp;
         return new MergeEstimate(pick.Width, pick.Height, pick.Scale, pick.Reason, pick.PeakBytes, available, TimeSpan.FromSeconds(seconds), pick.DiskBytes, sizes, fmt, chosen, bits);
     }
+
+    /// <summary>
+    /// Dauer des Speicherns mit Hugin, geeicht an der Messung von Teil C (ADR-0078 Nachtrag 0.5.58 Nr. 13; Abweichung höchstens ≈ 10 %):
+    /// Vorbereiten der Quellen in voller Größe — unabhängig von der Ausgabegröße — (DNG-Entwicklung 16 bit ≈ 0,12 s/MP, JPEG ≈ 0,03 s/MP),
+    /// <c>nona</c> ≈ 0,8 s je Megapixel des Ergebnisses und <c>enblend</c>: ≈ 0,19 s (16 bit) bzw. 0,15 s (8 bit) je Megapixel der
+    /// Leinwand und Foto — es nutzt im Mittel kaum zwei Kerne und überblendet die Fotos nacheinander.
+    /// </summary>
+    /// <param name="canvasShare">Leinwand zu Ergebnis (Kugel-Streifen ≈ 1,6, 2 : 1 = 1, sonst ≈ 1,25).</param>
+    internal static double HuginSeconds(double sourceMp, double outMp, int bits, int images, double canvasShare)
+        => 10 + sourceMp * (bits == 16 ? 0.12 : 0.03) + 0.8 * outMp + (bits == 16 ? 0.19 : 0.15) * outMp * canvasShare * Math.Max(2, images);
+
+    /// <summary>Wie viel größer die Leinwand von <c>enblend</c> ist als das zugeschnittene Ergebnis (aus der Messung von Teil C).</summary>
+    private static double HuginCanvasShare(MergePreview preview)
+        => preview.Projection != PanoramaProjection.Spherical360 ? 1.25 : preview.SphereForm == MergeSphereForm.Full ? 1.0 : 1.6;
+
+    /// <summary>Eingebundene Quellen der Ausrichtung (ohne die weggefallenen).</summary>
+    private int UsedSourceCount()
+        => Math.Max(1, (_estimate?.Sources.Count ?? _sources.Count) - (_estimate?.Alignment.Dropped.Count ?? 0));
 
     /// <summary>Maßstab einer Größe gegenüber voller Auflösung (16K/8K: lange Kante; nie größer als voll).</summary>
     internal static double TargetScale(MergeSize size, int fullWidth, int fullHeight)
@@ -430,6 +458,11 @@ internal sealed class MergePreviewSession : IMergePreviewSession
         if (_lastFullPeak > 0)
         {
             return _lastFullPeak;
+        }
+
+        if (preview.Tool == MergeTool.Hugin && preview.FullPeakBytes > 0)
+        {
+            return preview.FullPeakBytes; // Hugin: Überblenden bzw. Fertigstellen der ganzen Leinwand (vom Werkzeug geschätzt)
         }
 
         // Quellen 3 bzw. 6 Byte je Pixel (16 bit), Leinwand 13,4 Byte (Pyramide) plus bei 16 bit das Ergebnis in 16 bit (6 Byte)
@@ -529,7 +562,7 @@ internal sealed class MergePreviewSession : IMergePreviewSession
         var methodName = MergeTexts.Method(Request.Method);
         var activity = Request.Quiet ? null : _owner.Activities?.Start(new ActivityStartInfo(
             Lumora.Services.Activity.ActivityKind.Merge,
-            methodName + " zusammenfügen",
+            methodName + (Request.Tool == MergeTool.Hugin ? " mit Hugin zusammenfügen" : " zusammenfügen"),
             string.Create(CultureInfo.GetCultureInfo("de-DE"), $"{_specs.Count:N0} Fotos"),
             UserInitiated: true,
             Cancel: Cancel));
@@ -556,11 +589,11 @@ internal sealed class MergePreviewSession : IMergePreviewSession
             var fill = await FillCallbackAsync(shown, preview, options, token).ConfigureAwait(false);
             var request = new RenderRequestData(_specs, _estimate!.Alignment, spec with { Projection = (WireProjection)(int)preview.Projection }, resultPath, settings.JpegQuality, MergeMemoryBudget.Budget(),
                 (WireOutputFormat)(int)format, _estimate.Development, fill);
-            var rendered = await _owner.Stitcher.RenderAsync(
+            var rendered = await _owner.StitcherFor(Request.Tool).RenderAsync(
                 request,
                 p => Report(p, saving: true, estimating: false, activity),
                 _saveClaim is null ? BackgroundCpu.MaxThreads : Environment.ProcessorCount,
-                worker => _setSaveThreads = worker.SetThreads,
+                setThreads => _setSaveThreads = setThreads,
                 token).ConfigureAwait(false);
             _lastFullPeak = rendered.FullPeakBytes;
             if (!rendered.Check.Passed)
@@ -599,7 +632,7 @@ internal sealed class MergePreviewSession : IMergePreviewSession
                 headline is not null ? $"{methodName} gespeichert · {headline.Text}" : $"{methodName} gespeichert",
                 ActivityState.Succeeded,
                 actions));
-            return saved with { Notes = [.. notes, .. saved.Notes], Format = format, Bits = rendered.Bits };
+            return saved with { Notes = [.. notes, .. saved.Notes], Format = format, Bits = rendered.Bits, Tool = Request.Tool, ToolVersion = ToolVersion };
         }
         catch (OperationCanceledException)
         {
@@ -719,14 +752,16 @@ internal sealed class MergePreviewSession : IMergePreviewSession
             size,
             _estimate.Sources.Count(r => r.Index >= 0 && r.Index < _sources.Count && !dropped.Contains(r.Index) && (MergeSourceDecode)(int)r.Decoder != MergeSourceDecode.Standard),
             RenderBits,
-            _estimate.Sources.Count(r => r.Index >= 0 && r.Index < _sources.Count && !dropped.Contains(r.Index) && (MergeSourceDecode)(int)r.Decoder == MergeSourceDecode.Dng16));
+            _estimate.Sources.Count(r => r.Index >= 0 && r.Index < _sources.Count && !dropped.Contains(r.Index) && (MergeSourceDecode)(int)r.Decoder == MergeSourceDecode.Dng16),
+            Request.Tool == MergeTool.Hugin ? MergeTool.Hugin : null,
+            ToolVersion);
         var create = new MergeCreateRequest(
             rows.Select(r => r.Id).ToList(),
             resultPath,
             target,
             Request.Method,
             Request.Method == MergeMethod.Panorama ? preview.Projection : null,
-            "merge:" + Request.Method.ToString().ToLowerInvariant(),
+            "merge:" + Request.Method.ToString().ToLowerInvariant() + (Request.Tool == MergeTool.Hugin ? "+hugin" : string.Empty),
             recipe.ToJson(),
             Request.SeriesId,
             rendered.Width,
@@ -1001,9 +1036,15 @@ internal sealed class MergePreviewSession : IMergePreviewSession
 
     private static readonly double[] RenderShare = [0.12, 0, 0, 0, 0.06, 0.22, 0.14, 0.38, 0.03, 0.03, 0.02];
 
+    /// <summary>Hugin (Stufe 3 Teil C): Vorbereiten, Merkmale, Abgleich, Optimieren, Belichtung, nona, enblend, Fertigstellen.</summary>
+    private static readonly double[] HuginEstimateShare = [0.12, 0.3, 0.08, 0.2, 0.05, 0, 0, 0.1, 0.1, 0.04, 0.01];
+
+    private static readonly double[] HuginRenderShare = [0.25, 0, 0, 0, 0, 0, 0, 0.3, 0.3, 0.12, 0.03];
+
     private void Report(ProgressMessage p, bool saving, bool estimating, IActivityHandle? activity)
     {
-        var shares = saving ? RenderShare : EstimateShare;
+        var hugin = Request.Tool == MergeTool.Hugin;
+        var shares = saving ? hugin ? HuginRenderShare : RenderShare : hugin ? HuginEstimateShare : EstimateShare;
         var index = Array.IndexOf(Order, p.Step);
         double start = 0, total = 0;
         var first = saving || estimating ? 0 : Array.IndexOf(Order, WorkerStep.Exposure);

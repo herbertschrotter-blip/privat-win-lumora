@@ -3,6 +3,56 @@
 Alle nennenswerten Änderungen an Lumora (bis 0.2.48 „PhotoViewer V3“). Format: `[Version] — Datum`, oberster Eintrag = aktuelle Version
 (Versionsquelle für das Commit-Profil in `CLAUDE.md`).
 
+## [0.5.58] — 2026-12-02
+
+### Imaging — Panorama Stufe 3 Teil C: Hugin als Wahl (ADR-0078 Nachtrag 0.5.58)
+- **„Mit Hugin rechnen“** (Abnahme 2026-11-18 Nr. 2): zweite Umsetzung von `IPanoramaStitcher`. Hugin (GPL) wird nie eingebunden — seine
+  Werkzeuge laufen als eigene Prozesse in einem Windows-Auftrag (kein Fehlerbericht bei einem Absturz, Abbrechen und Zeitgrenze beenden den
+  ganzen Prozessbaum), mit TEMP/TMP und Arbeitsordner im Temp-Ordner des Katalogs, Threads über `OMP_NUM_THREADS`, niedriger Priorität
+  „nebenbei“ bzw. nach „Im Hintergrund weiterrechnen“; die Fehlerausgabe geht nur auf Debug ins Protokoll. **Ablauf:** der Hilfsprozess
+  bereitet die Quellen vor (gleiche Lesewege und Farbe wie die eigene Kette — DNG über die eigene Entwicklung, 16 bit beim Speichern —, als
+  TIFF mit ASCII-Namen, aufrecht, sRGB), Lumora schreibt das Projekt (Bildwinkel aus der Brennweite KB, Startlage aus den DJI-Gimbal-Winkeln),
+  dann `cpfind` (mit Gimbal `--prealigned` und Celeste gegen Wolken, sonst `--multirow`), `cpclean`, `linefind`, nur die größte
+  zusammenhängende Gruppe, `autooptimiser` (ohne Gimbal mit paarweiser Startlage), zweimal Ausreißer entfernen und nachoptimieren,
+  Belichtung/Vignettierung, Restfehler aus `checkpto`. Zusammensetzen beliebig oft aus dem gespeicherten Projekt: `pano_modify`
+  (Projektion, Leinwand), `nona`, `enblend`, danach die **Lumora-Nachbearbeitung** im Hilfsprozess (Zuschnitt aus der Deckung, Lücken füllen
+  samt LaMa, Kugel als Streifen bzw. 2 : 1 mit gefülltem Zenit/Nadir, Tonwert-Angleich, Farbe kräftiger, Größe, JPEG/TIFF 16 bit, Prüfung
+  vor dem Speichern mit Hugins Restfehler und der Zuschnitthöhe). Nur „Farbe kräftiger“ geändert: nur neu fertigstellen. Aufnahmearten:
+  Kugel 360° → equirektangular, Zylinder → zylindrisch (höchstens ±55°), Perspektive → geradlinig, Vertikal → transversal-Mercator;
+  „Nur verschieben“ rechnet nur die eigene Kette. Die Hugin-Werkzeuge vertragen keine Pfade außerhalb der ANSI-Codepage — Lumora gibt
+  ihnen nur werkzeugtaugliche Ordner (notfalls den kurzen 8.3-Namen), sonst ist Hugin mit Grund gesperrt.
+- **Rezept:** Werkzeug und Version (`tool`, `toolVersion`), das optimierte Hugin-Projekt ohne Pfade und Kontrollpunkte (`alignment.hugin`);
+  „Neu berechnen…“ rechnet wieder mit Hugin. `MergedPhotos.Tools` = `merge:panorama+hugin`.
+- **Modelle & Daten › Programme:** neuer Eintrag „Hugin (Panorama-Programm)“ — das geprüfte Installationspaket
+  `Hugin-2026.0.0-win64.msi` (50 270 208 Bytes, SHA-256) von SourceForge, Laden nur nach Bestätigung, Weiterleitungen werden verfolgt, eine
+  Webseite statt der Datei bricht mit Grund ab; danach Verwaltungs-Entpacken (`msiexec /a`, keine Installation) in einen Nebenordner, Prüfung
+  der Werkzeuge, erst dann an den Platz; „nicht entpackt“ mit „Neu laden…“ ohne neuen Download; „Entfernen…“ räumt alles weg.
+  `LUMORA_HUGIN_DIR` gibt für Entwicklung und Tests einen fertigen Ordner vor (nur anzeigen und prüfen). ADR-0070 Nachtrag 0.5.58.
+- **Oberfläche:** Fenster „Zusammenfügen“ mit Bereich **Werkzeug** ganz oben („Mit Hugin rechnen · Hugin 2026.0.0“, sonst ausgegraut mit
+  Grund und „Modelle & Daten…“); ein Wechsel startet eine neue Vorschau-Sitzung und wird gemerkt; Schrittliste und Fertig-Ansicht nennen
+  Hugin. Lightbox-Info „Werkzeug“. Einstellungen › Zusammenfügen: Vorauswahl Werkzeug (Lumora / Hugin) und Zustand von Hugin. Stapel-Dialog:
+  Werkzeug aus der Vorauswahl (Hugin nur, wenn bereit — sonst die eigene Kette mit Grund).
+- **Versteckte Bibliothek:** Hugin ist erlaubt — nativ geprüft, dass die Werkzeuge mit umgelenktem TEMP/TMP nichts außerhalb des
+  Arbeitsordners schreiben (keine Dateien in AppData/Temp/ProgramData, kein Registry-Schlüssel).
+- **Messung** Hugin gegen die eigene Kette in voller Auflösung (Kugel-14, Zylinder-1, Handy-3 aus Spike 20; Vergleichsbilder außerhalb des
+  Repos; Werkzeug `Lumora.PerfTests stufe3-hugin`): alle sechs Ergebnisse bestehen die Prüfung, keine sichtbaren Nahtfehler; Hugin richtet
+  die Drohnen-Sätze mindestens so gut aus, braucht zum Speichern aber 6- bis 16-mal so lange (Kugel-14: 1 558 s statt 98 s — `enblend`
+  nutzt im Mittel kaum zwei Kerne) und bei der Kugel 12,6 statt 7,2 GB. Danach geeicht: Speicherspitze (50 bzw. 30 B je Pixel der
+  Leinwand), Zeitschätzung beim Speichern (je Leinwand-Megapixel und Foto) und Stapel-Faktor (12 statt 1,5).
+- **Rauchtest:** neuer Schritt „Zusammenfügen mit Hugin“ (ohne Hugin ausgegraut mit Grund, Einstellungen und Modelle & Daten; mit Hugin
+  über `LUMORA_HUGIN_DIR` Vorschau, Speichern, Rezept, Rückgängig) — ohne Hugin 66 OK, 0 FAIL; mit Hugin 66 OK, 0 FAIL.
+- Mockup 28 nachgezogen (Ansichten 5, 15 und 17; nicht neu abgenommen).
+- Tests: Paket (Ersatz-Paket und -Entpacken, Weiterleitung und Webseite über einen kleinen HTTP-Server), PTO und Geometrie, Prozess-Läufer mit
+  Ersatz-Programm (Arbeitsordner, TEMP/TMP, Fehlercode, Zeitgrenze, Abbrechen samt Kindprozess, Priorität), Ablauf mit Ersatz-Werkzeugen
+  (Befehlsfolge, nur ASCII und relative Namen, Abbrechen, Fehler, gesperrt ohne Hugin, Rezept), Vorbereiten und Fertigstellen im
+  Hilfsprozess, Stapel mit Vorauswahl, Oberfläche; Integrations-Test mit echtem Hugin nur bei gesetztem `LUMORA_HUGIN_DIR`. Hugin- und
+  zeitkritische Imaging-Testklassen (Fristen des Hilfsprozesses, Serien-Erkennung) laufen allein nach den übrigen, das Testprojekt mit mehr
+  Threads im Pool — parallel kippten sie gelegentlich.
+- **Selbst-Review** (neun Befunde, behoben): „Automatisch“ behält beim Zusammensetzen den Vorschlag mit den Gimbal-Winkeln; Codepage des
+  Systems (`GetACP`) statt der Kultur; offene Ausgabe eines Kindprozesses ist kein Fehler mehr; ein gescheiterter Start räumt Hilfsprozess
+  und Arbeitsordner weg, nach Abbrechen wird erst der Hilfsprozess beendet, dann der Ordner gelöscht; Priorität kehrt im Vordergrund auf
+  normal zurück; Zustand von Hugin ohne Durchlaufen des entpackten Ordners; Registrierung in eigener Datei.
+
 ## [0.5.57] — 2026-12-01
 
 ### Wpf — Panorama Stufe 3 Teil B: Quelle, Größe, TIFF, Probe-Vorschau (ADR-0078 Nachtrag 0.5.57)

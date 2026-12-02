@@ -88,6 +88,19 @@
                         </RadioButton>
                     </StackPanel>
                     <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" Text="Vorauswahl für Fenster und Stapel; das Fenster merkt sich die zuletzt gewählte Quelle, das Format und die Größe. Geht eine Stufe nicht (Arbeitsspeicher, Kantenlänge), zeigt das Fenster sie ausgegraut und nimmt die größte passende." />
+
+                    <!-- Stufe 3 Teil C: Werkzeug (Vorauswahl für Fenster und Stapel) -->
+                    <TextBlock Style="{StaticResource Label}" Margin="0,14,0,4" Text="Werkzeug" />
+                    <StackPanel AutomationProperties.AutomationId="SettingsMergeToolChoice" AutomationProperties.Name="Werkzeug">
+                        <RadioButton GroupName="MergeToolChoice" IsChecked="{Binding ToolLumora}" AutomationProperties.Name="Werkzeug Lumora">
+                            <TextBlock><Run Text="Lumora (eigene Kette)" /><Run Text=" — Standard" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></TextBlock>
+                        </RadioButton>
+                        <RadioButton GroupName="MergeToolChoice" Margin="0,4,0,0" IsChecked="{Binding ToolHugin}" IsEnabled="{Binding CanChooseHugin}" AutomationProperties.Name="Werkzeug Hugin"
+                                     ToolTipService.ShowOnDisabled="True" ToolTip="{Binding HuginDetail}">
+                            <TextBlock><Run Text="Mit Hugin rechnen" /><Run Text=" — zum Vergleich, etwa bei Felsen im Nahbereich" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></TextBlock>
+                        </RadioButton>
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" Text="Vorauswahl für Fenster und Stapel; das Fenster merkt sich die letzte Wahl. Ist Hugin nicht bereit, rechnet die eigene Kette." />
                 </StackPanel>
             </Border>
 
@@ -249,6 +262,21 @@
                         </StackPanel>
                         <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding RawCodecState}" AutomationProperties.AutomationId="SettingsMergeRawCodec" />
                     </Grid>
+                    <!-- Hugin (Stufe 3 Teil C): eigenes Programm aus Modelle & Daten -->
+                    <Grid Margin="0,10,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource ValueText}" Text="Hugin (Panorama-Programm)" />
+                            <TextBlock Style="{StaticResource Hint}" Text="{Binding HuginDetail}" TextWrapping="Wrap" AutomationProperties.AutomationId="SettingsMergeHuginDetail" />
+                            <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0">
+                                <Hyperlink Command="{Binding ShowModelPackagesCommand}" AutomationProperties.AutomationId="SettingsMergeHuginModels">Modelle &amp; Daten…</Hyperlink>
+                            </TextBlock>
+                        </StackPanel>
+                        <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding HuginState}" AutomationProperties.AutomationId="SettingsMergeHugin" />
+                    </Grid>
                     <!-- Stapel nebenbei ab n Serien (ADR-0078 Punkt 17 „Rechnen“, Teil B 0.5.53) -->
                     <Grid Margin="0,12,0,0" Visibility="{Binding HasSeries, Converter={StaticResource BoolToVis}}">
                         <Grid.ColumnDefinitions>
@@ -271,7 +299,7 @@
                 <StackPanel>
                     <ui:TextBlock Style="{StaticResource SectionTitle}" Text="Kommt später" />
                     <TextBlock Style="{StaticResource Hint}"
-                               Text="Mit Hugin rechnen (Stufe 3 Teil C) · weitere Verfahren — Belichtungsreihe, Entrauschen, Leute entfernen, Langzeit, Fokus-Stapel, Zeitraffer, Gruppenfoto — und Hochskalieren danach (Stufen 4–6)." />
+                               Text="Weitere Verfahren — Belichtungsreihe, Entrauschen, Leute entfernen, Langzeit, Fokus-Stapel, Zeitraffer, Gruppenfoto — und Hochskalieren danach (Stufen 4–6)." />
                 </StackPanel>
             </Border>
         </StackPanel>

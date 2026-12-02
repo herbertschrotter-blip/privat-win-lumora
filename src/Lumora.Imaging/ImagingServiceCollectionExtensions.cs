@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Lumora.Imaging.Merge;
 using Lumora.Imaging.Merge.Panorama;
+using Lumora.Imaging.Merge.Panorama.Hugin;
 using Lumora.Imaging.Series;
 using Lumora.Imaging.Worker;
 using Lumora.Services.Activity;
@@ -13,6 +14,7 @@ using Lumora.Services.Database;
 using Lumora.Services.Enhance;
 using Lumora.Services.Infrastructure;
 using Lumora.Services.Metadata;
+using Lumora.Services.ModelPackages;
 using Lumora.Services.Operations;
 using Lumora.Services.Scanning;
 using Lumora.Services.Thumbnails;
@@ -89,6 +91,7 @@ public static class ImagingServiceCollectionExtensions
             sp.GetService<ILogger<ImagingWorkerHost>>()));
         services.TryAddSingleton<IPanoramaStitcher>(sp => new WorkerPanoramaStitcher(sp.GetRequiredService<IImagingWorkerHost>()));
         services.TryAddSingleton<IMergeSettingsStore>(sp => new MergeSettingsStore(sp.GetRequiredService<ILibraryContextFactory>()));
+        services.AddHugin();
         // Stufe 3: Lücken mit LaMa aus „Foto verbessern“ füllen, wenn dessen Bausteine registriert sind (sonst nur OpenCV)
         services.TryAddSingleton<IMergeInpainter>(sp => sp.GetService<IEnhanceModelAccess>() is { } models && sp.GetService<IEnhanceEngineFactory>() is { } engines && sp.GetService<IEnhanceImageCodec>() is { } codec
             ? new EnhanceMergeInpainter(models, engines, codec, sp.GetService<ILogger<EnhanceMergeInpainter>>(), sp.GetService<IEnhanceSettingsStore>())
@@ -105,7 +108,9 @@ public static class ImagingServiceCollectionExtensions
             sp.GetService<IForegroundWork>(),
             sp.GetService<IMessenger>(),
             sp.GetService<ILogger<MergeService>>(),
-            sp.GetService<IMergeInpainter>()));
+            sp.GetService<IMergeInpainter>(),
+            sp.GetService<HuginPanoramaStitcher>(),
+            sp.GetService<IHuginRuntime>()));
         return services;
     }
 }

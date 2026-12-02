@@ -119,7 +119,7 @@ public sealed class SeriesBatchYieldTests
 
         public Task<MergeAnalysis> AnalyzeAsync(IReadOnlyList<int> fileIds, CancellationToken ct = default) => throw new NotSupportedException();
 
-        public Task<MergeSettings> LoadSettingsAsync(CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<MergeSettings> LoadSettingsAsync(CancellationToken ct = default) => Task.FromResult(MergeSettings.Default); // Werkzeug des Stapels (0.5.58)
 
         public Task SaveSettingsAsync(MergeSettings settings, CancellationToken ct = default) => throw new NotSupportedException();
 

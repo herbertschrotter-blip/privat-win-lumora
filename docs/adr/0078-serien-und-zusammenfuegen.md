@@ -597,7 +597,7 @@ der Erkennung und dem Stapel (Stufe 2) bequem abarbeiten, und RAW, 16K und „Vo
 > Nachtrag 0.5.53, Befunde 0.5.54) und von Herbert am 2026-11-26 abgenommen (Abschnitt „Abnahme Stufe 2 — 2026-11-26“ am Ende).
 > Stufe 3 ist dreigeteilt: Teil A (ohne Oberfläche — eigene 16-bit-Entwicklung der DNG, TIFF 16 bit, Größenwahl, Lückenfüllung mit
 > LaMa, Probe-Vorschau als Dienst) gebaut in 0.5.56 (Nachtrag 0.5.56), Teil B (Oberfläche samt den Resten aus Stufe 2) gebaut in 0.5.57
-> (Nachtrag 0.5.57), Teil C (Hugin) folgt.
+> (Nachtrag 0.5.57), Teil C (Hugin als Wahl) gebaut in 0.5.58 (Nachtrag 0.5.58).
 
 ### 20. Ausblick (nicht Teil dieses Vorhabens)
 
@@ -1892,3 +1892,189 @@ Nr. 19). Entscheidungen beim Bau, wo der Text oben offen war oder abweicht:
     Entwicklung — Nachtrag 0.5.56 Nr. 18); die Quelle je Stapel-Lauf ist nur über die Einstellungen wählbar; LaMa weiter nur mit Ersatz-Motor
     geprüft; bekannter Wettlauf im Rauchtest „Ordner in den Papierkorb → Rückgängig“ (`UNIQUE constraint failed: Thumbnails`) unverändert
     (nicht Teil dieses Baus).
+
+## Nachtrag 0.5.58 — Bau Stufe 3 Teil C (Claude; Hugin als Wahl)
+
+Teil C baut die Wahl „Mit Hugin rechnen“ (Abnahme 2026-11-18 Nr. 2) als zweite Umsetzung von `IPanoramaStitcher` und den Eintrag
+„Hugin (Panorama-Programm)“ in Modelle & Daten (ADR-0070 Nachtrag 0.5.58). Grundlage ist Hugin 2026.0.0 (Windows-Installationspaket von
+SourceForge); eine Entwicklungs-Kopie liegt außerhalb des Repos, nichts davon kommt ins Repo oder ins portable Paket. Entscheidungen beim
+Bau, wo der Text oben offen war oder abweicht:
+
+1. **Aufbau:** `Lumora.Imaging/Merge/Panorama/Hugin/` — `HuginPanoramaStitcher` (Sitzung und Rendern) mit dem Ablauf `HuginPipeline`,
+   `HuginProcessRunner` (Werkzeuge als eigene Prozesse hinter `IHuginProcessRunner`), `HuginRuntime` (Zustand: bereit / nicht geladen /
+   defekt / Pfad ungeeignet / gesperrt), `HuginGeometry` (Bildwinkel, Startlage, Vorschlag der Aufnahmeart, Leinwand), `PtoProject`
+   (Hugin-Projekt lesen und schreiben), `HuginPaths`; Registrierung `AddHugin()` in eigener Datei, eine Zeile in `AddImaging`. Hugin wird nie
+   eingebunden (GPL) — Lumora startet nur seine Programme. Lesen, Entwickeln und Nachbearbeiten der Bilder bleiben im Hilfsprozess (kein
+   OpenCV im Lumora-Prozess): zwei neue Aufträge `PrepareRequest`/`FinishRequest`, Protokoll Version 4. Das Paket lebt in Services
+   (`HuginPackageSource`), Imaging kennt nur `IHuginPackage` (Werkzeug-Ordner, Laufzeit-Ordner, Zustand).
+2. **Quellen — Abweichung vom Auftrag:** Der Auftrag sah für JPEG eine Arbeitskopie mit ASCII-Namen und nur für DNG die eigene Entwicklung
+   als 16-bit-TIFF vor. Gebaut: **alle** Quellen liest der Hilfsprozess mit denselben Lesewegen wie die eigene Kette (EXIF-Drehung aufrecht,
+   Farbprofil → sRGB, HEIC/RAW über WIC, DNG über die eigene Entwicklung mit der Entwicklung der Vorschau) und schreibt sie als
+   unkomprimiertes TIFF `srcNNN.tif` in den Arbeitsordner — zum Ausrichten mit 3 000 px langer Kante in 8 bit, beim Speichern in voller
+   Größe (DNG in 16 bit). Grund: Mit einer JPEG-Kopie dekodierte Hugin selbst — Drehung, Farbraum und Größe wären anders als in der eigenen
+   Kette (der Vergleich wäre schief), HEIC und Rohformate fehlten, und die Tonwert-Statistik der Quellen für den Angleich entsteht so im
+   selben Lesedurchgang. Kosten: Platz im Temp-Ordner (Kugel-14 beim Speichern ≈ 3,1 GB); die vorbereiteten Quellen werden direkt nach `nona` gelöscht.
+   Brennweite (KB) und DJI-Gimbal-Winkel liest der Hilfsprozess aus dem Dateikopf; Lumora schreibt den Bildwinkel daraus ins Projekt (das
+   TIFF trägt kein EXIF).
+3. **Ausrichten** (einmal je Vorschau-Sitzung; `cpfind` halbiert intern auf ≈ 1 500 px, die Arbeitsgröße der eigenen Kette): Projekt mit
+   Bildwinkel aus der KB-Brennweite (ohne Angabe 28 mm, Hinweis „focal-estimated“), Objektive je (Breite, Höhe, Bildwinkel) verbunden; mit
+   Gimbal-Winkeln die Startlage (Gier relativ zum ersten Foto, Nick, Roll). `cpfind` mit Gimbal `--prealigned --celeste` (nur Nachbarn der
+   bekannten Lage, Wolken ausgeblendet — Drohnen-Himmel), sonst `--multirow`; dann `cpclean`, `linefind`, nur die größte zusammenhängende
+   Gruppe (wie die eigene Kette), ohne Gimbal `autooptimiser -p` (paarweise Startlage), dann `autooptimiser -a -l -s`, zweimal Ausreißer über
+   das ganze Panorama entfernen (`cpclean -w -s`) und nachoptimieren — eine Runde, nach der ein Foto keine Verbindung mehr hätte, wird
+   verworfen (in einer Kette fielen sonst ganze Teile weg); bleibt die Gruppe trotzdem nicht ganz, zählt die größte — Belichtung, Weißabgleich
+   und Vignettierung (`autooptimiser -m`) **getrennt** auf der fertigen Lage. Abweichung vom ersten Entwurf (`-a -m -l -s` in einem Schritt):
+   so kippte die Lage bei den synthetischen Prüfbildern (Nick −90°, Restfehler 17–150 px) und `-m` scheiterte („no overlapping points“) —
+   jetzt ist ein Scheitern von `-m` geduldet (dann ohne Hinweis „photometric“). Ohne Brennweite werden Bildwinkel und Verzeichnung
+   mitoptimiert, aber nur übernommen, wenn der Restfehler sinkt und der Bildwinkel zwischen halbem und doppeltem Startwert bleibt (sonst
+   schrumpfte er bei schmalen Schwenks auf 0,2°). **Restfehler** aus `checkpto` (Mittel, Streuung, Maximum der Kontrollpunkt-Abstände; sein
+   Rückgabewert ist die Zahl getrennter Gruppen, daher kein Fehler): Median ≈ Mittel, 90 % ≈ Mittel + 1,28 σ, auf volle Auflösung
+   umgerechnet — Hugin meldet keinen Median. Schwellen der Prüfung wie die eigene Kette (0,35 % bzw. 1,2 % der Diagonale), dazu „weniger als
+   ⅔ der Fotos“. Keine Wiederholung mit anderem Zufall wie in der eigenen Kette — `cpfind` wählt die Kontrollpunkte mit
+   Zufall (Kugel-14 zweimal: 1 598 bzw. 1 589 Punkte, gleiches Bild), ein zweiter Lauf kostet bei Drohnen-Sätzen aber Minuten; eine neue
+   Vorschau-Sitzung richtet neu aus. Quellen bis 1 600 px lange Kante sucht `cpfind` in voller Größe (`--fullscale`), größere halbiert es
+   wie vorgesehen. Anlass für beides (verworfene Ausreißer-Runde, volle Größe): in der ganzen Imaging-Suite schlug der Integrations-Test
+   mit echtem Hugin in drei von fünf Läufen fehl („zu viele Fotos überlappen nicht“ — zwei der fünf 800-px-Ansichten fehlten; einzeln
+   immer grün). Ursache nicht nachgewiesen (der Zufall von `cpfind`, ein schwach verbundenes Paar); die Läufe danach in Nr. 14.
+4. **Zusammensetzen:** `pano_modify` (Projektion, Bildwinkel `AUTO`, Leinwand `AUTO`, Zuschnitt `AUTOOUTSIDE`; Perspektive und Vertikal
+   zentriert), Leinwand im Maßstab der Größe, `nona` (TIFF-Ebenen, LZW; ohne „Belichtung“ `--ignore-exposure`), `enblend` (Ausschnitt `-f`,
+   rundum `-w`, LZW). **Aufnahmearten:** Automatisch → der Vorschlag der Ausrichtung (mit den Gimbal-Winkeln, Regeln wie
+   `PanoComposer.Suggest`); Kugel 360° → equirektangular (Horizontstreifen; 2 : 1 nur, wenn die Leinwand rundum geschlossen ist, sonst Streifen
+   mit Hinweis), Zylinder → zylindrisch, Höhe auf ±55° begrenzt (Hinweis), Perspektive → geradlinig bis 160° Bildwinkel (darüber Meldung mit
+   Rat), Vertikal → transversal-Mercator. **„Nur verschieben“** ist mit Hugin ausgegraut mit Grund (Hugin rechnet immer mit
+   Kamera-Drehungen); im Stapel wird es für Hugin zu „Automatisch“.
+5. **Nachbearbeitung durch Lumora** (im Auftrag zu entscheiden): Hugin liefert nur das überblendete Panorama mit Deckung (RGBA). Zuschnitt
+   aus der Deckung (gerade Kanten ohne ungedecktes Pixel; Kugel als Streifen höchstens 80° mit dem Horizont bei 42 % bzw. 2 : 1 mit
+   gefülltem Zenit/Nadir), Lücken füllen (eigene Füllung bzw. LaMa), Tonwert-Angleich an die Quellen, „Farbe kräftiger“, Größe, JPEG/TIFF 16
+   bit, Prüfung vor dem Speichern, EXIF/GPano und Rezept macht der Hilfsprozess mit denselben Bausteinen wie die eigene Kette. Grund: Jede
+   Wahl im Fenster wirkt mit beiden Werkzeugen gleich, beide Ergebnisse bestehen dieselbe Prüfung und sind vergleichbar; Hugins Zuschnitt
+   `AUTOOUTSIDE` liefert nur die Leinwand. Hugin behält, was es selbst kann: Belichtungsausgleich der Quellen untereinander (`-m`) und
+   Nähte/Überblenden (`enblend`); die eigene Nahtsuche und Geisterbild-Entfernung laufen mit Hugin nicht.
+6. **Vorschau und Speichern:** Die Vorschau-Sitzung richtet einmal aus und setzt beliebig oft zusammen (bis zu den Vorschau-Pixeln); ändern
+   sich nur Tonwert-Angleich oder „Farbe kräftiger“, bleibt das Hugin-Panorama und wird nur neu fertiggestellt. Ein Wechsel des Werkzeugs
+   startet eine neue Vorschau-Sitzung. Speichern ist ein frischer Lauf aus dem Projekt im Rezept (keine zweite Ausrichtung; die Bilder werden
+   auf volle Größe umgerechnet), Quellen in voller Auflösung; das große Panorama löscht der Hilfsprozess nach dem Lesen. Größe, JPEG-/TIFF-
+   Kante und 4 GiB wie die eigene Kette; die Speichergrenze schätzt `PeakBytes` (`enblend`, geeicht an Nr. 13). Fortschritt je Schritt
+   (`cpfind` „Analyzing image“, `nona` „remapping“) mit eigenen Anteilen für Hugin; Schrittliste beim Speichern Laden · Verzerren ·
+   Überblenden · Fertigstellen · Schreiben, jeweils „(Hugin)“.
+7. **Prozesse:** ohne Fenster, Eingabe geschlossen, Arbeitsordner und `TEMP`/`TMP` im Temp-Ordner des Katalogs (versteckte Sitzung: im
+   Container), Laufzeit-Bibliotheken des Pakets vorn im Suchpfad, Threads über `OMP_NUM_THREADS` und `--ncores`. Standardausgabe (höchstens
+   1 MB) für Fortschritt und Ergebnis, Fehlerausgabe nur auf Debug ins Protokoll (sie kann Pfade enthalten), sonst nur Werkzeug und Dauer.
+   Zeitgrenze je Werkzeug nach der Zahl der Fotos (z. B. `enblend` beim Speichern 30 + 2 × n Minuten); Abbrechen und Zeitgrenze beenden den
+   ganzen Prozessbaum. Jeder Aufruf läuft in einem eigenen **Windows-Auftrag** (Job Object mit `KILL_ON_JOB_CLOSE` und
+   `DIE_ON_UNHANDLED_EXCEPTION`): Kindprozesse enden mit, ein Absturz erzeugt keinen Windows-Fehlerbericht. „Nebenbei“ (weniger als alle
+   Kerne, etwa nach „Im Hintergrund weiterrechnen“ oder im Stapel) läuft mit niedriger Priorität — auch der gerade laufende Prozess; zurück im
+   Vordergrund wieder normal.
+8. **Pfade:** Die Hugin-Werkzeuge öffnen Dateien über die ANSI-Codepage des Systems und schreiben absolute Pfade ins Projekt — ein Ordner mit
+   Zeichen außerhalb (Emojis) ist für sie unerreichbar (beim Bau gesehen: `cpfind` „Unable to open file“). Lumora gibt ihnen nur
+   werkzeugtaugliche Ordner (`HuginPaths.ToolSafe`: darstellbar in der Codepage des Systems laut `GetACP`, sonst der kurze 8.3-Name desselben
+   Ordners), die Quellen heißen `srcNNN.tif`; geht beides nicht, ist Hugin mit Grund gesperrt („Pfad ungeeignet“).
+9. **Versteckte Bibliothek** (Punkt 13): Hugin ist **erlaubt**. Beleg: native Prüfung außerhalb des Claude-Containers mit allen Werkzeugen
+   samt Celeste und `enblend`, `TEMP`/`TMP` auf den Arbeitsordner — danach keine neue Datei mit Hugin-Bezug in AppData (Local, Roaming,
+   LocalLow), Dokumente, ProgramData und Temp, kein neuer Schlüssel unter `HKCU\Software` und keiner mit Hugin-Namen. Ein Absturz schreibt
+   dank Nr. 7 keinen Bericht. Der Arbeitsordner liegt im Temp-Ordner der Sitzung (Container) und wird nach Sitzung bzw. Speichern gelöscht —
+   erst nach dem Ende des Hilfsprozesses, der das Panorama noch offen haben kann; bleibt etwas gesperrt, räumt die Aufräumrunde des
+   Temp-Ordners es weg. Die Sperre bleibt als Schalter (`HuginPanoramaStitcher.AllowedInHiddenLibrary`, Zustand „gesperrt“).
+10. **Paket** (ADR-0070 Nachtrag 0.5.58): Gruppe „Programme“ in Modelle & Daten, Installationspaket mit fester Größe und SHA-256, Laden nur
+    nach Bestätigung, SourceForge-Weiterleitungen, eine Webseite statt der Datei bricht mit Grund ab; Verwaltungs-Entpacken (`msiexec /a`,
+    keine Installation, keine Verknüpfungen) in einen Nebenordner, Werkzeug-Prüfung, dann an den Platz; „Entfernen…“ räumt alles weg.
+    `LUMORA_HUGIN_DIR` gibt für Entwicklung und Tests einen fertigen `bin`-Ordner vor.
+11. **Oberfläche:** Fenster mit Bereich **Werkzeug** ganz oben rechts — Haken „Mit Hugin rechnen · Hugin 2026.0.0“, ohne Hugin ausgegraut mit
+    Grund und „Modelle & Daten…“ (öffnet die Einstellungen dort); der Zustand wird beim Aktivieren des Fensters neu geprüft (ohne den
+    entpackten Ordner zu durchlaufen). Die Wahl wird gemerkt (`merge.tool`), ein Wechsel startet eine neue Vorschau-Sitzung. Fertig-Ansicht und
+    Lightbox-Info: Zeile „Werkzeug“ („Hugin 2026.0.0“ bzw. „Lumora (eigene Kette)“). Einstellungen › Zusammenfügen: Vorauswahl „Werkzeug“
+    (Lumora / Hugin, Hugin nur wählbar, wenn bereit) und Zeile „Hugin (Panorama-Programm)“ mit Zustand und „Modelle & Daten…“. Stapel-Dialog:
+    Zeile „Werkzeug“ aus der Vorauswahl; ist Hugin nicht bereit, rechnet die eigene Kette (mit Grund); Zeitschätzung × `HuginFactor`.
+    Mockup 28 nachgezogen (Ansichten 5, 15 und 17; nicht neu abgenommen).
+12. **Rezept:** `tool`, `toolVersion` und `alignment.hugin` (das optimierte Projekt ohne Pfade und Kontrollpunkte, Bilder `srcNNN.tif`, dazu
+    die eingebundenen Quellen, Zahl der Kontrollpunkte, Restfehler, Celeste); „Neu berechnen…“ rechnet wieder mit Hugin. `MergedPhotos.Tools`
+    = `merge:panorama+hugin`. Kein Schema.
+13. **Messung** (Herberts PC, Release-Build, `Lumora.PerfTests stufe3-hugin`, volle Auflösung, JPEG, alle Kerne, Katalog-Kopie; Fotos nur
+    gelesen, Ausgabe außerhalb des Repos in `werkzeuge\runs\stufe3-hugin`; je Satz eigene Kette und Hugin nacheinander, nichts parallel).
+    Sätze: Kugel-14 und Zylinder-1 (Drohne, 26 bzw. 21 DNG, eigene Entwicklung 16 bit — wie Nachtrag 0.5.56 Nr. 17), Handy-3 aus Spike 20
+    (46 JPEG hochkant, freihändig 360°, Felsen in 1–3 m; Aufnahmeart Zylinder). „Ausrichten“ = Lesen + Ausrichten der Vorschau-Sitzung,
+    „Speichern“ = frischer Lauf in voller Auflösung bis zur fertigen Datei; Speicherspitze = Summe aller Lumora- und Hugin-Prozesse. Gemessen
+    vor den letzten Korrekturen aus Selbst-Review und Testläufen (Nr. 3, 16) — keine davon greift bei diesen Sätzen (Aufnahmeart fest
+    gewählt, Quellen 3 000 px, alle Fotos eingebunden).
+
+    | Satz | Werkzeug | Ausrichten | Vorschau | Speichern | Speicherspitze | Ergebnis | Datei | Prüfung | Restfehler | ΔE zu Photoshop |
+    |---|---|---|---|---|---|---|---|---|---|---|
+    | Kugel-14 | eigene Kette | 20,2 s | – | 98,0 s | 7,17 GB | 27 132 × 6 149 (167 MP) | 40,3 MB | bestanden | Median 1,9 px | 4,23 |
+    | Kugel-14 | Hugin | 290,6 s | 49,5 s | 1 557,7 s | 12,55 GB (enblend 12,37; beim Ausrichten cpfind 7,80) | 27 152 × 6 034 (164 MP) | 39,7 MB | bestanden | ≈ 1,9 px (max 8,4), 1 589 Punkte | 4,18 |
+    | Zylinder-1 | eigene Kette | 20,4 s | – | 102,7 s | 6,59 GB | 17 116 × 6 656 (114 MP) | 16,5 MB | bestanden | Median 3,9 px | – |
+    | Zylinder-1 | Hugin | 177,0 s | 25,9 s | 634,5 s | 8,33 GB (cpfind 7,87; enblend 7,66) | 17 432 × 6 153 (107 MP) | 15,0 MB | bestanden | ≈ 2,1 px (max 7,3), 1 063 Punkte | – |
+    | Handy-3 | eigene Kette | 33,3 s | – | 136,5 s | 4,55 GB | 19 660 × 4 995 (98 MP) | 23,6 MB | bestanden | Median 3,1 px | 6,42 |
+    | Handy-3 | Hugin | 258,3 s | 77,0 s | 1 015,7 s | 3,68 GB (enblend 3,50; cpfind 3,06) | 19 374 × 5 469 (106 MP) | 26,9 MB | bestanden | ≈ 3,9 px (max 22,3), 2 230 Punkte | 9,49 |
+
+    **Wo die Zeit bleibt (Hugin):** Ausrichten — `cpfind` 211 s (Kugel-14, mit Celeste), 128 s (Zylinder-1), 42 s (Handy-3, ohne Celeste);
+    Belichtung (`-m`) 38 s bzw. ≈ 140 s (Handy-3). Speichern — `enblend` 1 378 s (Kugel-14, Leinwand 27 152 × 9 503 = 258 MP), 514 s
+    (Zylinder-1), 922 s (Handy-3); `nona` 129 / 81 / 79 s; Vorbereiten + Fertigstellen 51 / 38 / 15 s. `enblend` nutzt im Mittel nur ≈ 1,7
+    Kerne (Handy-3: 1 464 s Rechenzeit in 855 s) und überblendet die Fotos nacheinander. Kugel-14 lief zweimal (Lauf 1 teils neben Builds
+    und Tests: Speichern 1 512 s, Spitze 12,78 GB — Lauf 2 ohne Last in der Tabelle; Unterschied 3 %).
+    **Bild** (Vergleichsbilder 2 400 px, eigene Kette oben, Hugin unten, beschriftet: `vergleich-Kugel-14.jpg`, `vergleich-Zylinder-1.jpg`,
+    `vergleich-Handy-3.jpg`, dazu Ausschnitte aus den 3 000-px-Fassungen): in keinem Satz sichtbare Nahtfehler, Versätze oder
+    Geisterbilder — weder bei der eigenen Kette noch bei Hugin, auch nicht an den Felsen im Nahbereich von Handy-3 (geprüft in 2 400 bzw.
+    3 000 px; die volle Auflösung wurde nicht Pixel für Pixel verglichen). Unterschiede: andere Blickrichtung in der Mitte der Kugel (Hugin rechnet die Gier ab dem ersten Foto), gleicher Inhalt;
+    bei Zylinder-1 schneidet Hugin unten knapper (weniger Vordergrund), bei Handy-3 zeigt es oben mehr Himmel (echter
+    Zylinder; die eigene Kette rechnet über ±45° mit Mercator-Teilung). Farbe: Kugel-14 gleich nah an Photoshop (ΔE 4,18 zu 4,23), Handy-3
+    weiter weg (9,5 zu 6,4).
+    **Folgerungen:** Hugin richtet die Drohnen-Sätze mindestens so gut aus (Restfehler gleich bzw. kleiner — Hugin meldet das Mittel, die eigene Kette den Median, also nur grob vergleichbar) und besteht dieselbe Prüfung, braucht aber zum Speichern 6-
+    bis 16-mal so lange wie die eigene Kette (Kugel ≈ 26 min statt 1,6 min) und bei der Kugel 1,7-mal so viel Speicher — als Wahl zum
+    Vergleich wie vorgesehen, nicht als Standard. **Geeicht:** `PeakBytes` = 50 B (16 bit) bzw. 30 B (8 bit) je Pixel der Leinwand + 300 MB
+    (vorher 37,5 bzw. 20 B — die Kugel hätte die Spitze um 2,4 GB unterschätzt); Zeitschätzung `HuginSeconds` aus Vorbereiten, `nona` und
+    `enblend` je Leinwand-Megapixel und Foto (trifft die drei Sätze auf höchstens 8 %); `SeriesBatchMerge.HuginFactor` = 12 (gemessen je Foto
+    8- bis 21-mal die 3,5 s der eigenen Kette; vorher geschätzt 1,5).
+14. **Tests:** Unit — Paket (`HuginPackageTests`: Ersatz-Paket und Ersatz-Entpacker, Prüfsumme, fehlende Werkzeuge → „nicht entpackt“ ohne
+    neuen Download, Entfernen, Weiterleitung und Webseite statt Datei über einen kleinen HTTP-Server, Umgebungsvariable). Imaging ohne Hugin —
+    `HuginBuildingBlocksTests` (PTO lesen/schreiben, Bilder behalten samt Kontrollpunkten, Geometrie und Vorschlag, `checkpto`, Pfade mit
+    Umlaut/Emoji; Prozess-Läufer mit einem Ersatz-Programm: Arbeitsordner, TEMP/TMP, Fehlercode, Zeitgrenze, Abbrechen samt Kindprozess,
+    Priorität nebenbei und zurück), `HuginPipelineTests` (Ablauf mit Ersatz-Werkzeugen: Befehlsfolge, nur ASCII und relative Namen,
+    Rezept, Abbrechen, Werkzeug-Fehler als verständliche Meldung, gesperrt ohne Hugin, „Nur verschieben“), `HuginFinishTests`
+    (Vorbereiten in einem Ordner mit Umlaut und Emoji, gerade Kanten in 16 bit, zu niedriger Zuschnitt, Kugel als Streifen und als 2 : 1,
+    Streifen-Grenze), Vorauswahl im Stapel und gemerkte Wahl; mit echtem Hugin nur bei gesetztem `LUMORA_HUGIN_DIR`
+    (`HuginIntegrationTests`: Schwenk aus fünf gezeichneten Ansichten in einem Ordner „Schwenk Ü 😀“ — Vorschau, Umschalten der Aufnahmeart ohne neue Ausrichtung, nur Farbe ohne neues Zusammensetzen, Speichern in voller Auflösung, Rezept ohne Pfade, Arbeitsordner aufgeräumt). WPF —
+    `MergeHuginUiTests` (Haken ausgegraut mit Grund und Verweis, wählbar mit Hugin, Wechsel = neue Sitzung und gemerkt, „Nur verschieben“
+    gesperrt, Fertig-Ansicht „Werkzeug“, Einstellungen, Stapel-Dialog). Angepasst: `HiddenCatalogTests` (Hugin steht in der Paketliste, aus
+    dem normalen Modellordner), der Ersatz-Dienst in `SeriesBatchYieldTests` liefert Einstellungen (der Stapel liest die Vorauswahl des
+    Werkzeugs). **Testlauf entzerrt:** Die Hugin-Klassen sowie `ImagingWorkerProcessTests` und `SeriesIndexServiceTests` laufen in der
+    Sammlung `SoloTestCollection` allein nach den übrigen, und das Imaging-Testprojekt startet mit mehr Threads im Pool (`TestThreadPool`) —
+    parallel zu den rechenstarken Klassen kippten in den Prüfläufen zwei Fristen-Tests des Hilfsprozesses (Absturz nach 0,3 s,
+    Abbruch-Frist 1 s) und zwei Tests der Serien-Erkennung (sie hielt den lokalen Testordner für offline: Erreichbarkeit über `Task.Run`
+    mit 1 s Grenze) — einzeln immer grün. Einmal kippte außerdem `SeriesProbePreviewTests.Geaenderte_Serie_macht_ungueltig_und_entfernte_
+    wird_aufgeraeumt` (danach in neun Läufen grün; nicht weiter verfolgt). **Prüfläufe vor dem Commit** (nacheinander, nach allen
+    Korrekturen): Build ohne Warnung; Unit 1 819 grün, 4 übersprungen (vorher 1 810); Imaging ohne Hugin 169 grün, 1 übersprungen (der
+    Integrations-Test), mit `LUMORA_HUGIN_DIR` zweimal 170 grün (vorher 144); WPF zweimal 1 474 grün, 9 übersprungen (vorher 1 467);
+    Rauchtest Nr. 15.
+15. **Rauchtest:** neuer Schritt „Zusammenfügen mit Hugin“ nach „Zusammenfügen aus RAW“ — drei gezeichnete Ansichten als JPEG mit
+    Brennweite im EXIF. Der Pflichtlauf läuft **ohne** Hugin (so startet jeder Rechner): Haken ausgegraut mit Grund und Verweis, gerechnet
+    hat die eigene Kette, Einstellungen „nicht geladen“, Modelle & Daten zeigt „Hugin (Panorama-Programm)“ unter „Programme“ als „nicht
+    geladen“ mit GPL und Version. Zusätzlich lief ein zweiter Rauchtest **mit** Hugin über `LUMORA_HUGIN_DIR` auf die Entwicklungs-Kopie
+    (Vorschau, „Nur verschieben“ gesperrt, Speichern, Fertig-Ansicht, Katalog `merge:panorama+hugin`, Rezept, Rückgängig). Entscheidung: die
+    Umgebungsvariable statt eines ins AppData des Laufs kopierten Pakets — sie ist der vorgesehene Entwicklungsweg derselben Paket-Quelle
+    (Zustand „geladen, über eine Umgebungsvariable vorgegeben“), schreibt nichts ins AppData und kopiert keine 185 MB; Laden, Prüfen und
+    Entpacken des Pakets decken die Unit-Tests mit Ersatz-Paket ab, das echte `msiexec /a` lief einmal beim Anlegen der Entwicklungs-Kopie.
+    Ergebnis (je eigenes `LUMORA_APPDATA`, frische Kopie der Testbibliothek): ohne Hugin 66 OK, 0 FAIL, 0 Binding-Fehler, kein ERR; mit
+    Hugin 66 OK, 0 FAIL (Vorschau „Perspektive (automatisch)“ 2,2 MP in 7,1 s, gespeichert 2 618 × 848) — ein erster Lauf mit Hugin hatte
+    65 OK und 1 FAIL in „Orte: GPS lesen und setzen“ („Datei ist in Verwendung“ beim Schreiben des Ortes, nicht Teil dieses Baus;
+    im Lauf ohne Hugin und in der Wiederholung grün).
+16. **Selbst-Review** (`code-review` medium im Worktree): neun Befunde, alle behoben — wichtig: bei „Automatisch“ verlor das Zusammensetzen
+    die Gimbal-Winkel des Vorschlags (eine Drohnen-Kugel konnte als Zylinder kommen, während das Fenster „Kugel 360°“ vorschlug); die
+    Prüfung der Codepage las die Kultur des Lumora-Prozesses statt der Codepage des Systems (jetzt `GetACP`, UTF-8 als System-Codepage
+    erlaubt alles); ein Werkzeug, dessen Kindprozess die Ausgabe offen hält, endete mit einer rohen Zeitüberschreitung (jetzt mit dem
+    Gelesenen weiter); ein gescheiterter Start ließ Arbeitsordner und Hilfsprozess zurück; nach Abbrechen beim Speichern blieb der
+    Arbeitsordner, weil der Hilfsprozess das Panorama noch offen hatte (jetzt erst Hilfsprozess beenden, dann löschen). Dazu: Priorität kam
+    nach „nebenbei“ nicht auf normal zurück, jedes Aktivieren des Fensters durchlief den entpackten Ordner (jetzt Zustand ohne Platzbedarf),
+    veralteter Kommentar zur Sperre in der versteckten Bibliothek, Registrierung in eigene Datei `HuginServiceCollectionExtensions`. Aus den
+    Prüfläufen danach: der Stapel liest die Einstellungen nur noch, wenn kein Werkzeug vorgegeben ist; Ausreißer-Runden trennen keine Fotos
+    mehr und kleine Quellen sucht `cpfind` in voller Größe (Nr. 3).
+17. **Abweichungen vom Auftrag** (zusammengefasst): alle Quellen bereitet der Hilfsprozess als TIFF vor, nicht nur die DNG (Nr. 2);
+    Ausrichten und Belichtung getrennt optimiert statt `-a -m -l -s` in einem Schritt (Nr. 3); der Rauchtest mit Hugin nutzt
+    `LUMORA_HUGIN_DIR` statt eines Pakets im AppData des Laufs (Nr. 15); Mockup 28 zusätzlich in Ansicht 17 nachgezogen (Hugin in der
+    versteckten Sitzung erlaubt); Hugin- und zeitkritische Testklassen laufen allein (`SoloTestCollection`, Nr. 14).
+18. **Offen:** Abnahme von Stufe 3 (Teile A–C) bei Herbert, für Hugin vor allem das Urteil Zeit gegen Ergebnis (Nr. 13). **Tempo:**
+    `enblend` bestimmt die Dauer — zwei Hebel, nicht gebaut: die Leinwand vor dem Überblenden auf den 80°-Streifen der Kugel beschneiden
+    (Kugel-14: ≈ 35 % weniger Pixel; der Streifen hängt aber an der Deckung, die erst nach dem Überblenden bekannt ist) oder `verdandi`
+    (liegt in Hugin bei, schneller, einfachere Nähte) als Wahl. **Speicher beim Ausrichten:** `cpfind` braucht bei 21–26 Drohnen-Fotos bis
+    7,9 GB; die Vorschau prüft vorher keinen Speicher (auf Rechnern mit 16 GB knapp). Blickrichtung der Kugel (Hugin: erstes Foto in der
+    Mitte) weicht von der eigenen Kette ab. „Lücken mit LaMa füllen“ nimmt mit Hugin denselben Weg wie die eigene Kette (Ausschnitte exportieren,
+    füllen, zurückspielen), ist mit Hugin aber nicht eigens getestet. Die Hugin-Version ist fest (2026.0.0); eine neue braucht eine neue Paket-Definition.

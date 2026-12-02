@@ -104,7 +104,14 @@ public sealed class HiddenCatalogTests : IDisposable
                 Lumora.Services.Enhance.EnhanceModelCatalog.FacesId,
                 Lumora.Services.Enhance.EnhanceModelCatalog.ColorizeId, Lumora.Services.Enhance.EnhanceModelCatalog.InpaintId,
                 Lumora.Services.ModelPackages.ModelPackageCatalog.GeoNamesId, Lumora.Services.ModelPackages.ModelPackageCatalog.MapTilesId,
-                Lumora.Services.ModelPackages.ModelPackageCatalog.AssistantId);
+                Lumora.Services.ModelPackages.ModelPackageCatalog.AssistantId,
+                Lumora.Services.ModelPackages.HuginPackage.Id); // ADR-0070 Nachtrag 0.5.58: Programme
+            // Hugin wie die Modelle aus dem normalen Modellordner (enthält keine Benutzerdaten; gerechnet wird im Temp-Ordner des Containers)
+            if (Lumora.Services.ModelPackages.HuginPackageSource.OverrideFromEnvironment() is null)
+            {
+                packages.Single(p => p.Definition.Id == Lumora.Services.ModelPackages.HuginPackage.Id).Folder
+                    .Should().StartWith(Path.Combine(normalRoot, "models"));
+            }
             packages.Single(p => p.Definition.Id == Lumora.Services.ModelPackages.ModelPackageCatalog.MapTilesId).Folder
                 .Should().StartWith(HiddenLibraryStore.GetCatalogFolder(library), "Kartenkacheln bleiben im Container");
             // ADR-0071: Modelle von „Foto verbessern“ aus dem normalen Modellordner, Zwischenstände im Container

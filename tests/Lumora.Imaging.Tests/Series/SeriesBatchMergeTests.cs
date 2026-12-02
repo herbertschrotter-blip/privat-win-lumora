@@ -4,6 +4,8 @@ using Lumora.Domain.Entities;
 using Lumora.Domain.Enums;
 using Lumora.Imaging.Merge;
 using Lumora.Imaging.Merge.Panorama;
+using Lumora.Imaging.Merge.Panorama.Hugin;
+using Lumora.Imaging.Tests.Merge;
 using Lumora.Imaging.Series;
 using Lumora.Imaging.Tests.Synthetic;
 using Lumora.Imaging.Tests.Worker;
@@ -145,5 +147,45 @@ public sealed class SeriesBatchMergeTests : IAsyncLifetime
         var undo = entry.Actions.Single(a => a.Kind == ActivityActionKind.Undo);
         (await undo.Run!(CancellationToken.None)).Should().Contain("Papierkorb");
         (await series.GetAsync(seriesId))!.IsMerged.Should().BeFalse("abgeleiteter Zustand — Rückgängig muss nichts zurücksetzen");
+    }
+
+    [Fact]
+    public async Task Stapel_rechnet_mit_dem_vorausgewaehlten_Werkzeug_Hugin_nur_wenn_es_bereit_ist()
+    {
+        var seriesId = await SeedSeriesAsync();
+        var storage = new TestStoragePaths(Path.Combine(_fx.RootDir, "appdata"));
+        var host = new ImagingWorkerHost(storage, ImagingWorkerProcessTests.Options());
+        var settings = new SeriesSettingsStore(_fx.ContextFactory);
+        var mergeSettings = new MergeSettingsStore(_fx.ContextFactory);
+        await mergeSettings.RememberToolAsync(MergeTool.Hugin);
+        var series = new SeriesService(_fx.ContextFactory, settings, null, _fx.Messenger);
+
+        // Hugin vorausgewählt, aber nicht geladen: Plan sagt es, gerechnet wird mit der eigenen Kette
+        var missing = new FakeHuginRuntime(new FakeHuginRunner(), new HuginStatus(HuginState.NotInstalled, null, MergeTexts.HuginNotInstalled));
+        await using (var merge = new MergeService(_fx.ContextFactory, host, new WorkerPanoramaStitcher(host), _ops, mergeSettings, storage,
+                         null, _activities, _foreground, _fx.Messenger, hugin: new HuginPanoramaStitcher(host, missing), huginRuntime: missing))
+        {
+            var plan = await new SeriesBatchMerge(series, merge, settings, _ops, _activities, _foreground).PlanAsync([seriesId]);
+            plan.Tool.Should().Be(MergeTool.Lumora);
+            plan.ToolNote.Should().Contain("Modelle & Daten").And.Contain("eigene Kette");
+        }
+
+        // bereit: der Stapel rechnet mit Hugin (Ersatz-Werkzeuge), das Rezept nennt es
+        var runner = new FakeHuginRunner();
+        var ready = new FakeHuginRuntime(runner, new HuginStatus(HuginState.Ready, "2026.0.0", null));
+        await using (var merge = new MergeService(_fx.ContextFactory, host, new WorkerPanoramaStitcher(host), _ops, mergeSettings, storage,
+                         null, _activities, _foreground, _fx.Messenger, hugin: new HuginPanoramaStitcher(host, ready), huginRuntime: ready))
+        {
+            var batch = new SeriesBatchMerge(series, merge, settings, _ops, _activities, _foreground);
+            var plan = await batch.PlanAsync([seriesId]);
+            (plan.Tool, plan.ToolName, plan.ToolNote).Should().Be((MergeTool.Hugin, "Hugin 2026.0.0", null));
+
+            var result = await batch.RunAsync(new SeriesBatchRequest([seriesId], Background: true, Tool: plan.Tool));
+
+            result.Saved.Should().ContainSingle(string.Join(" ", result.Skipped.Select(s => s.Reason)));
+            runner.Tools.Should().Contain(["cpfind", "nona", "enblend"]);
+            await using var ctx = _fx.CreateContext();
+            MergeRecipe.FromJson((await ctx.MergedPhotos.AsNoTracking().SingleAsync()).RecipeJson)!.Tool.Should().Be(MergeTool.Hugin);
+        }
     }
 }

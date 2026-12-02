@@ -29,6 +29,17 @@ public static class ModelPackagesServiceCollectionExtensions
         services.AddModelPackage(_ => new GeoNamesPackageSource());
         services.AddModelPackage(sp => new MapTilesPackageSource(sp.GetRequiredService<ICatalogStoragePaths>()));
         services.AddModelPackage(sp => new OllamaPackageSource(() => sp.GetService<IAssistantRuntime>()));
+        // Hugin (ADR-0078 Stufe 3 Teil C, ADR-0070 Nachtrag 0.5.58): Programm, nach Bestätigung geladen und nur entpackt
+        services.TryAddSingleton<IMsiExtractor>(_ => new MsiExecExtractor());
+        services.TryAddSingleton(sp => new HuginPackageSource(
+            sp.GetRequiredService<IModelStorage>(),
+            sp.GetRequiredService<IModelDownloader>(),
+            sp.GetRequiredService<IMsiExtractor>(),
+            sp.GetService<ILogger<HuginPackageSource>>(),
+            sp.GetService<IMessenger>(),
+            HuginPackageSource.OverrideFromEnvironment()));
+        services.TryAddSingleton<IHuginPackage>(sp => sp.GetRequiredService<HuginPackageSource>());
+        services.AddModelPackage(sp => sp.GetRequiredService<HuginPackageSource>());
 
         services.TryAddSingleton<IModelPackageManager>(sp => new ModelPackageManager(
             sp.GetServices<IModelPackageSource>(),

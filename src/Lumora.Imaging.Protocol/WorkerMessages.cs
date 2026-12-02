@@ -19,6 +19,9 @@ namespace Lumora.Imaging.Protocol;
 [JsonDerivedType(typeof(FillRequest), "fill")]
 [JsonDerivedType(typeof(CapabilitiesRequest), "capabilities")]
 [JsonDerivedType(typeof(CapabilitiesResult), "capable")]
+[JsonDerivedType(typeof(PrepareRequest), "prepare")]
+[JsonDerivedType(typeof(PrepareResult), "prepared")]
+[JsonDerivedType(typeof(FinishRequest), "finish")]
 [JsonDerivedType(typeof(ReadyMessage), "ready")]
 [JsonDerivedType(typeof(OverlapResult), "overlapped")]
 [JsonDerivedType(typeof(ProgressMessage), "progress")]
@@ -151,6 +154,171 @@ public sealed record CapabilitiesResult : WorkerMessage
     public bool RawCodec { get; init; }
 
     public string RawCodecVersion { get; init; } = string.Empty;
+}
+
+/// <summary>
+/// Hugin (Stufe 3 Teil C): Quellen für die Hugin-Werkzeuge vorbereiten. Jede Quelle wird gelesen wie für die eigene Kette (WIC mit
+/// EXIF-Ausrichtung und Umrechnung nach sRGB, DNG über die eigene Entwicklung, sonst Raw-Bilderweiterung) und als TIFF mit
+/// ASCII-Namen <c>src000.tif</c> … nach <see cref="OutputDir"/> geschrieben — aufrecht, sRGB, 8 bit bzw. 16 bit bei eigener
+/// DNG-Entwicklung mit <see cref="Sixteen"/>. Die Hugin-Werkzeuge vertragen unter Windows keine Pfade außerhalb der ANSI-Codepage
+/// (Umlaute gehen, Emojis nicht) und kennen weder die EXIF-Ausrichtung jeder Quelle noch Display-P3-Profile; so sehen sie dieselben
+/// Pixel wie die eigene Kette. Antwort: <see cref="PrepareResult"/>.
+/// </summary>
+public sealed record PrepareRequest : WorkerMessage
+{
+    public required IReadOnlyList<SourceSpec> Sources { get; init; }
+
+    /// <summary>Längste Kante (0 = volle Auflösung).</summary>
+    public int DecodeEdge { get; init; }
+
+    /// <summary>Zielordner (Temp-Ordner des Katalogs, Pfad für die Hugin-Werkzeuge geeignet).</summary>
+    public required string OutputDir { get; init; }
+
+    /// <summary>DNG (eigene Entwicklung) in 16 bit schreiben (Rendern); sonst 8 bit.</summary>
+    public bool Sixteen { get; init; }
+
+    /// <summary>Entwicklung der DNG-Quellen (Rezept); null = aus den Quellen bestimmen und in <see cref="PrepareResult.Development"/> melden.</summary>
+    public RawDevelopSpec? Development { get; init; }
+
+    /// <summary>Nur diese Stellen (Index in <see cref="Sources"/>) vorbereiten; null = alle.</summary>
+    public IReadOnlyList<int>? Only { get; init; }
+}
+
+/// <summary>Antwort auf <see cref="PrepareRequest"/>.</summary>
+public sealed record PrepareResult : WorkerMessage
+{
+    /// <summary>Vorbereitete Quellen in der Reihenfolge der Anfrage (ausgelassene fehlen).</summary>
+    public IReadOnlyList<PreparedSource> Sources { get; init; } = [];
+
+    public RawDevelopSpec? Development { get; init; }
+
+    /// <summary>Tonwert-Statistik aller Quellen (für den Tonwert-Angleich beim Fertigstellen).</summary>
+    public ToneStatsSpec? Tone { get; init; }
+
+    public double Seconds { get; init; }
+
+    public long PeakBytes { get; init; }
+}
+
+/// <summary>Eine vorbereitete Quelle: Datei (nur der Name im Zielordner), Maße der Datei und bei voller Auflösung, Kopf-Angaben.</summary>
+public sealed record PreparedSource
+{
+    public int Index { get; init; }
+
+    /// <summary>Dateiname im Zielordner (ASCII, z. B. <c>src003.tif</c>).</summary>
+    public required string FileName { get; init; }
+
+    public int Width { get; init; }
+
+    public int Height { get; init; }
+
+    /// <summary>Volle Maße (nach Ausrichtung und DNG-Zuschnitt).</summary>
+    public int FullWidth { get; init; }
+
+    public int FullHeight { get; init; }
+
+    /// <summary>8 oder 16 (Datei).</summary>
+    public int Bits { get; init; } = 8;
+
+    public WireDecoder Decoder { get; init; }
+
+    public string? Fallback { get; init; }
+
+    /// <summary>Brennweite KB aus dem Kopf bzw. Katalog, null = unbekannt.</summary>
+    public double? Focal35 { get; init; }
+
+    public double? GimbalYaw { get; init; }
+
+    public double? GimbalPitch { get; init; }
+
+    public double? GimbalRoll { get; init; }
+
+    public bool HasCamera { get; init; }
+}
+
+/// <summary>Tonwert-Statistik der Quellen (L*-Verteilung als Summenkurve, mittlere Buntheit, L*-Streuung).</summary>
+public sealed record ToneStatsSpec
+{
+    public required double[] Cdf { get; init; }
+
+    public double Chroma { get; init; }
+
+    public double LStd { get; init; }
+}
+
+/// <summary>
+/// Hugin (Stufe 3 Teil C): Lumora-Nachbearbeitung eines von Hugin (nona + enblend) gerechneten Panoramas — TIFF mit Alphakanal
+/// (Deckung) in <see cref="InputPath"/>. Zuschnitt (gerade Kanten aus der Deckung, Lücken füllen, ungeschnitten; Kugel als Streifen
+/// bzw. 2 : 1 mit gefülltem Zenit/Nadir), Tonwert-Angleich an die Quellen, Farbverstärkung, Prüfung (Zuschnitthöhe und -fläche plus
+/// die Probleme der Ausrichtung aus Lumora) und Schreiben als JPEG bzw. TIFF 16 bit — dieselben Bausteine wie die eigene Kette. Mit
+/// <see cref="ExternalFill"/> wie <see cref="RenderRequest.ExternalFill"/>. Antwort: <see cref="ComposeResult"/>.
+/// </summary>
+public sealed record FinishRequest : WorkerMessage
+{
+    public required string InputPath { get; init; }
+
+    public required string OutputPath { get; init; }
+
+    public required ComposeSpec Settings { get; init; }
+
+    /// <summary>Tatsächliche Aufnahmeart (für das Ergebnis).</summary>
+    public WireProjection Projection { get; init; }
+
+    /// <summary>Das Bild umfasst 360° waagrecht (linker und rechter Rand laufen ineinander).</summary>
+    public bool Wraps { get; init; }
+
+    /// <summary>2 : 1-Rundum-Bild: Zenit und Nadir füllen (Kugel, Form 2 : 1).</summary>
+    public bool FullSphere { get; init; }
+
+    /// <summary>Kugel als Horizontstreifen: Zeile des Horizonts im Eingabebild und Pixel je Grad (0 = kein Streifen).</summary>
+    public double HorizonRow { get; init; }
+
+    public double PixelsPerDegree { get; init; }
+
+    /// <summary>Senkrechter Schwenk: die Zuschnitthöhe zählt quer (Breite).</summary>
+    public bool Vertical { get; init; }
+
+    /// <summary>Mittlere Bildhöhe (bzw. -breite bei <see cref="Vertical"/>) eines Einzelbilds auf dieser Leinwand in Pixeln (Prüfung „Zuschnitthöhe“).</summary>
+    public double ImageExtentPx { get; init; }
+
+    /// <summary>Maßstab der Leinwand gegenüber voller Auflösung (für die vollen Maße im Ergebnis).</summary>
+    public double Scale { get; init; } = 1;
+
+    /// <summary>Geschätzte Speicherspitze bei voller Auflösung (nur durchgereicht).</summary>
+    public long FullPeakBytes { get; init; }
+
+    public ToneStatsSpec? Tone { get; init; }
+
+    /// <summary>Vorschau: ungeschnittenes Panorama mit schraffierten Lücken hierhin (nur „Gerade Kanten“), sonst null.</summary>
+    public string? FramePath { get; init; }
+
+    public WireOutputFormat Format { get; init; } = WireOutputFormat.Jpeg;
+
+    public int JpegQuality { get; init; } = 92;
+
+    public int MaxEdge { get; init; } = WorkerLimits.MaxJpegEdge;
+
+    public bool ExternalFill { get; init; }
+
+    /// <summary>Probleme der Ausrichtung (Codes wie in <see cref="QualityCheck.Problems"/>), von Lumora aus Hugins Optimierung bestimmt.</summary>
+    public IReadOnlyList<string> AlignmentProblems { get; init; } = [];
+
+    /// <summary>Hinweise der Ausrichtung (Codes), werden dem Ergebnis vorangestellt.</summary>
+    public IReadOnlyList<string> AlignmentNotes { get; init; } = [];
+
+    public double ResidualMedianPx { get; init; }
+
+    public double ResidualP90Px { get; init; }
+
+    public int UsedImages { get; init; }
+
+    public int TotalImages { get; init; }
+
+    /// <summary>Genauigkeit der Quellen (8 oder 16 bit).</summary>
+    public int Bits { get; init; } = 8;
+
+    /// <summary>Eingabe nach dem Lesen löschen (Platz auf dem Datenträger, Rendern).</summary>
+    public bool DeleteInput { get; init; }
 }
 
 /// <summary>Bricht die laufende Arbeit <see cref="TargetId"/> zwischen Stufen, Bildern und Bändern ab.</summary>
@@ -502,6 +670,40 @@ public sealed record AlignmentSpec
 
     /// <summary>Startwert, mit dem diese Ausrichtung entstand.</summary>
     public int Seed { get; init; }
+
+    /// <summary>
+    /// Ausrichtung durch Hugin (Stufe 3 Teil C) statt eigener Kameras (<see cref="Cameras"/> ist dann leer): das optimierte Projekt
+    /// steht im Rezept, damit volle Auflösung und „Neu berechnen…“ ohne neues Ausrichten rechnen.
+    /// </summary>
+    public HuginAlignmentSpec? Hugin { get; init; }
+}
+
+/// <summary>
+/// Optimiertes Hugin-Projekt (PTO-Text ohne Pfade: Bilder heißen <c>src000.tif</c> …, ohne Kontrollpunkte), die Maße der Bilder, auf die
+/// es sich bezieht (Vorschau-Lesegröße), und die Hugin-Version.
+/// </summary>
+public sealed record HuginAlignmentSpec
+{
+    public int Version { get; init; } = 1;
+
+    /// <summary>Hugin-Version („2026.0.0“).</summary>
+    public string ToolVersion { get; init; } = string.Empty;
+
+    /// <summary>PTO-Zeilen <c>p</c>, <c>m</c> und je verwendeter Quelle eine <c>i</c>-Zeile (Reihenfolge = <see cref="Sources"/>).</summary>
+    public required string Project { get; init; }
+
+    /// <summary>Stelle (<c>SourceSpec.Index</c>) je <c>i</c>-Zeile.</summary>
+    public required IReadOnlyList<int> Sources { get; init; }
+
+    /// <summary>Kontrollpunkte und mittlerer bzw. größter Restfehler (Pixel der Projekt-Bilder).</summary>
+    public int ControlPoints { get; init; }
+
+    public double MeanErrorPx { get; init; }
+
+    public double MaxErrorPx { get; init; }
+
+    /// <summary>Wolken vor der Merkmalssuche ausgeblendet (Celeste).</summary>
+    public bool Celeste { get; init; }
 }
 
 /// <summary>Kamera: Rotation (Kamera → Welt, zeilenweise), Brennweite und Verzeichnung bei voller Auflösung.</summary>

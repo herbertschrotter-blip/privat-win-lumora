@@ -11,6 +11,12 @@ public enum ModelPackageGroup
 
     /// <summary>Fremdes Programm, das Lumora nur abfragt (Ollama) — nichts installieren.</summary>
     External = 2,
+
+    /// <summary>
+    /// Eigenständiges Programm, das Lumora nach Bestätigung lädt, nur entpackt (keine Installation) und als eigenen Prozess aufruft
+    /// (Hugin, ADR-0070 Nachtrag 0.5.58).
+    /// </summary>
+    Program = 3,
 }
 
 /// <summary>Zustand eines Eintrags.</summary>

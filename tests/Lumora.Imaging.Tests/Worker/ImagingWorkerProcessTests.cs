@@ -9,6 +9,7 @@ namespace Lumora.Imaging.Tests.Worker;
 /// Hilfsprozess über das echte Protokoll (ADR-0078 Nachtrag 0.5.44 Punkt 5): Start, Ausrichten und Zusammensetzen, Absturz,
 /// Hängen, Abbrechen — jeweils ein verständlicher Fehler, der Testprozess (wie Lumora) läuft weiter.
 /// </summary>
+[Collection(SoloTestCollection.Name)]
 public sealed class ImagingWorkerProcessTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "Lumora.Imaging.Tests", Guid.NewGuid().ToString("N"));

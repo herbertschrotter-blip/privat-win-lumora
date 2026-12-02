@@ -25,7 +25,8 @@ public static class ExifTestJpeg
         bool withThumbnailIfd = true,
         int pixelX = 4000,
         int pixelY = 3000,
-        ushort? colorSpace = null)
+        ushort? colorSpace = null,
+        ushort? focal35 = null)
     {
         var ifd0 = new List<E>();
         if (make is not null)
@@ -57,6 +58,10 @@ public static class ExifTestJpeg
 
         exif.Add(new E(0xA002, 4, 1, Long((uint)pixelX, little)));
         exif.Add(new E(0xA003, 4, 1, Long((uint)pixelY, little)));
+        if (focal35 is { } f35)
+        {
+            exif.Add(new E(0xA405, 3, 1, Short(f35, little))); // FocalLengthIn35mmFilm
+        }
         List<E>? gpsEntries = null;
         if (gps is not null)
         {
