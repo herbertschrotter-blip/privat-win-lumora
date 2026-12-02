@@ -2078,3 +2078,209 @@ Bau, wo der Text oben offen war oder abweicht:
     7,9 GB; die Vorschau prüft vorher keinen Speicher (auf Rechnern mit 16 GB knapp). Blickrichtung der Kugel (Hugin: erstes Foto in der
     Mitte) weicht von der eigenen Kette ab. „Lücken mit LaMa füllen“ nimmt mit Hugin denselben Weg wie die eigene Kette (Ausschnitte exportieren,
     füllen, zurückspielen), ist mit Hugin aber nicht eigens getestet. Die Hugin-Version ist fest (2026.0.0); eine neue braucht eine neue Paket-Definition.
+
+## Nachtrag 0.5.59 — Befunde der Prüfung von Stufe 3 (Claude; Bildfehler der eigenen Entwicklung, 50 Befunde)
+
+Drei unabhängige Prüfer haben Stufe 3 (0.5.56–0.5.58) gelesen; ihre 50 Befunde (W Oberfläche, S Imaging/Services, H Hilfsprozess) und
+Herberts zwei sichtbare Bildfehler sind hier abgearbeitet. Jeder Befund wurde am Code nachgeprüft; die mit „unsicher“ markierten durch
+Ausführen geklärt. Messbilder, Zahlen und Vorher/Nachher-Bilder außerhalb des Repos (`werkzeuge\runs\stufe3-fix`).
+
+### 1. Sonne als harte Scheibe, lila Säume am Horizont
+
+**Befund an den Rohwerten** (eigenes Messwerkzeug über die Entwicklung einzelner DNG, Kugel-14 und Kugel-15; nur lesend): Der gemeinsame
+Weißabgleich der Drohne multipliziert Rot mit 3,07 und Blau mit 1,73 (Grün 1) — im Gegenlicht sättigt daher zuerst Grün, dann Blau, Rot
+zuletzt (Kugel-15, Bild mit der Sonne: 3,6 Mio. gesättigte Grün-Stellen von 10 Mio., 1,6 Mio. Blau, 0,1 Mio. Rot). Drei Ursachen, alle in der
+Lichter-Rekonstruktion bzw. der Kette, keine im Zusammenfügen:
+
+1. **Magenta-Ring, lila Säume:** Ein gesättigtes Grün wurde, solange Blau ungesättigt war, nur aus Blau geschätzt — mit dem Verhältnis G/B des
+   hellen, ungesättigten Himmels ringsum (≈ 0,70). Im Schein um die Sonne und im Dunst über dem Horizont ist das Licht aber weißer, Rot ist
+   im Verhältnis höher (R/B 0,62 statt 0,53): das geschätzte Grün lag zu niedrig, der Farbton kippte nach Magenta/Lila. Belegt am Ring von
+   Kugel-14 (Bild 7): genau die Zone, in der Grün gesättigt und Blau es nicht ist; a* +7…+9, Farbton 285–288° gegen 271° im Himmel.
+2. **Lila Kuppeln über den Bergen** (Kugel-15 links, Bilder 12–14): Wo Grün und Blau sättigen, blieben beide auf ihrer Kappung stehen (die
+   Schätzung aus Rot lag darunter, weil das Verhältnis der Umgebung dort von Bergen und Dunst stammte) — ihr Verhältnis ist dann ein Zufall
+   der Weißabgleich-Faktoren (1 : 1,73), mit dem echten Rot entsteht Lila.
+3. **Harte Scheibe ohne Schein:** Im Schein der Sonne liegt das Licht bis zum Dreifachen über der Sättigung von Grün (gemessen aus Rot). Die
+   Rekonstruktion gab ihm den Farbton des Himmels, die Schulter erhält den Farbton — also gesättigtes Hellblau bis an die Scheibe, und erst wo
+   auch Rot sättigt (Rampe 88–98 %), sprang der Pixel nach Weiß: eine Kante über wenige Pixel. Die Scheibe selbst kam weiß aus der
+Entwicklung,
+   wurde aber im Panorama grau (L* 88): der Belichtungsausgleich der Kette (Photometrie und Blockverstärkung) dunkelte das Sonnenbild ab
+   (Faktor < 1) — auch Weiß.
+
+**Ausgeschlossen:** seitliche Farbsäume (WarpRectilinear nutzt die Grün-Ebene für alle) — die Koeffizienten der Drohne verschieben Rot und
+Blau gegen Grün in der äußersten Ecke um höchstens 0,5 px, die Säume sind 50–100 px breit; Entmosaiken an harten Kanten — die Säume liegen in
+glattem Himmel; eine harte Kappung der Tonkurve — die Schulter ist weich, sie erhält nur den Farbton.
+
+**Lösung** (`DngDeveloper.Reconstruct`, `ToWhite`; `Photometric.KeepWhite`/`WhiteShare`, `BlocksGain`):
+- Jeder gesättigte Kanal wird aus **beiden** anderen geschätzt (gewichtetes geometrisches Mittel nach deren Ungesättigtheit) und nur
+  angehoben.
+- Ein gesättigter Kanal ist nie der schwächste, und ein gesättigtes Grün nie magentastichiger als die Umgebung (mindestens √(R·B) mal dem
+  Verhältnis der Umgebung, höchstens 1 — nie grünstichig).
+- **Lichter weich nach Weiß:** je weiter der hellste Kanal über seiner Sättigung liegt, desto mehr wird zum hellsten Kanal hin gezogen
+  (Farbton im HSV-Sinn bleibt; ganz weiß beim Dreifachen der Sättigung, `WhiteSpan` 2), wo alle drei sättigen ganz. Gemessen **nach** der
+  Vignettierungs-Korrektur (GainMap der Liste 3, bei der Drohne bis × 6 in der Ecke) — vor ihr wurde derselbe Himmel in der Bildmitte weißer
+  als am Rand, also je Bild Ellipsen (der Fehler aus Nachtrag 0.5.56 Nr. 16). Ein erster Versuch mit `WhiteSpan` 1 machte den Schein zu
+  einem weißen Fleck mit Kante.
+- **Weiß bleibt Weiß beim Ausgleich:** Photometrie und Blockverstärkung nehmen eine abdunkelnde Verstärkung oberhalb von 95 % (sRGB) weich
+  zurück — für alle Kanäle derselbe Anteil aus dem hellsten Kanal (je Kanal hielt sich nur Blau, der helle Himmel kippte ins Violette, so im
+  ersten Versuch gemessen: a* +8…+11 um die Sonne). Wirkt in allen Ketten (auch JPEG-Quellen).
+- **Nicht geändert:** gemeinsame Belichtung, Schulter, Grundkurve, Tonwert-Angleich — die Helligkeit des Bildes außerhalb der Lichter bleibt.
+
+**Messung** (volle Auflösung, JPEG, Release, Hilfsprozess, nacheinander; vorher = 0.5.58, nachher = 0.5.59; Kennzahlen wie Nachtrag 0.5.56
+Nr. 16;
+Farbe an festen Stellen der 3 000-px-Fassung bzw. im Ausschnitt; „lila Anteil“ = Pixel im oberen 42 % mit L* > 60, C* > 6, Farbton 280–345°):
+
+| Satz | Fassung | L* | C* | a* | b* | ΔE zu Photoshop | Sonne | Ring bzw. Saum | lila Anteil | Rendern | Spitze |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Kugel-14 | vorher | 42,35 | 33,4 | −2,23 | −8,51 | 4,23 | RGB 224 (L* 89,4) | Ring a* 10,1–11,7, 286–288° | 0,20 % | 98,2 s | 7,13 GB |
+| Kugel-14 | nachher | 42,58 | 33,1 | −2,32 | −8,14 | 4,54 | RGB 247 (L* 97,1) | Ring a* 1,1–1,6, 274–275° | 0,07 % | 99,9 s | 7,08 GB |
+| Kugel-15 | vorher | 40,75 | 32,1 | −0,86 | −10,94 | 14,89 | RGB 222 (L* 88,4) | rechts a* 8,4 / 287°, links a* 16,1 / 288° | 1,25 % | 105,2 s | 8,29 GB |
+| Kugel-15 | nachher | 41,85 | 30,4 | −0,94 | −9,19 | 13,51 | RGB 248 (L* 97,4) | rechts a* 1,0 / 273°, links a* −0,7 / 269° | 0,48 % | 108,2 s | 7,15 GB |
+
+Himmel daneben: 270–271°. Heller wurden nur Sonne, Schein und gesättigter Dunst (Kugel-15: Anteil L* > 90 im Himmel 0,07 → 5,3 %); die
+Pixel unter L* 75 bleiben (Mittel 55,9 → 55,4). Die Spitze schwankt von Lauf zu Lauf wie in Nachtrag 0.5.56 beschrieben. Der restliche Hauch
+um die Kugel-14-Sonne (a* +1…2) ist der optische Ring der Linse, der auch im Rohbild steht. ΔE Kugel-14 etwas größer (die Lichter werden
+weißer, b* weniger blau); Photoshop zeigt an derselben Stelle den Schein ebenso weiß. Bilder (je 2 400 px breit, beschriftet):
+`kugel-14-sonne.jpg`, `kugel-14-horizont.jpg`, `kugel-14-gesamt.jpg`, `kugel-15-sonne.jpg`, `kugel-15-horizont-rechts.jpg`,
+`kugel-15-horizont-links.jpg`, `kugel-15-gesamt.jpg` (Gesamtbilder mit der Photoshop-Fassung). Hugin bekommt dieselben entwickelten TIFF —
+der Fehler war dort derselbe und ist mit derselben Entwicklung behoben (Hugin selbst nicht nachgemessen).
+
+**Tests:** `DngHighlightTests` (Sonne mit weißem Schein aus weißem Licht über einem Himmel, der zuerst in Grün sättigt: kein Pixel mit Grün
+unter Rot und Blau, größter Schritt des schwächsten Kanals entlang des Radius unter 20 Stufen, Schein über mehr als 18 px, der Himmel weit
+weg bleibt blau; Weißanteil; Weiß bleibt Weiß beim Ausgleich mit Farbton), der bestehende Test „Lichter ohne Farbstich“ besteht unverändert.
+
+### 2. Befunde
+
+| Nr | Ergebnis | Begründung bzw. Änderung |
+|---|---|---|
+| W1 | behoben | „Neu berechnen…“ übergibt bei einem Rezept ohne Werkzeug „eigene Kette“ statt null (null hieß im Fenster „Einstellung“). |
+| W2 | behoben | Die OneDrive-Frage kommt beim Wechsel vor dem Anwenden; „Abbrechen“ lässt Quelle, Filmstreifen und Vorschau stehen und schließt nicht. |
+| W3 | behoben | Schätzung wartet auf die erste Vorschau der neuen Sitzung; Zeilen der älteren Größenliste werden ersetzt und haben einen Rückruf. |
+| W4 | behoben | Wie entschieden: jeder Wechsel auf Fotos nur in OneDrive fragt neu, die alte Zustimmung gilt nicht weiter. |
+| W5 | behoben | Einstellungen prüfen Hugin und Raw-Bilderweiterung neu, sobald der Reiter „Zusammenfügen“ wieder sichtbar wird. |
+| W6 | behoben | Wie entschieden: „Voll“ bleibt wählbar mit „wird auf n % verkleinert“ und Grund; nicht still 16K/8K. |
+| W7 | behoben | Eine überholte Wahl merkt sich nichts; eine gescheiterte springt auf die zuletzt angewandte Quelle. |
+| W8 | behoben | `RefreshHuginAsync` fängt das Abbrechen beim Schließen ab (kein „Unerwarteter Fehler“ aus `Activated`). |
+| W9 | behoben | Fällt die gezeigte Serie auf „wartet“ zurück, fordert die Leiste selbst neu an (höchstens zweimal je Serie bis zum nächsten Ergebnis). |
+| W10 | behoben | Versionszahl je angewandtem Zustand — ein später geladenes altes Bild wird verworfen. |
+| W11 | behoben | Während des Wechsels kein „Vorschau rechnen“ und keine Neuberechnung der alten Sitzung; die neue startet mit allen Optionen. |
+| W12 | behoben | Das Werkzeug wird nur vor dem Speichern umgestellt. |
+| W13 | behoben | Hinweis, wenn Rezept bzw. Vorauswahl Hugin verlangt, Hugin aber nicht bereit ist. |
+| W14 | behoben | Fenster: Hinweis, dass „Nur verschieben“ mit Hugin „Automatisch“ wird; Stapel-Dialog bietet es mit Hugin nicht an (Vorschlag → Automatisch mit Grund). |
+| W15 | behoben | LaMa-Bereitschaft wird beim Aktivieren mitgeprüft; eine Wahl des Benutzers bleibt, solange sich die Bereitschaft nicht ändert. |
+| W16 | behoben | Dateiname-Beispiel mit der Endung der Vorauswahl (.tif/.jpg), wird beim Format neu gemeldet. |
+| W17 | behoben | `Dispose` bricht Downloads aller Gruppen ab (auch Programme, Daten). |
+| W18 | behoben | Test über `MergeGalleryActions.RecomputeAsync` mit Rezept ohne Werkzeug. |
+| W19 | behoben | Test des Rückwegs (Hugin entfernt → eigene Kette, neue Sitzung) und von `RefreshHuginAsync` mit wechselndem Fake. |
+| W20 | behoben | Test über `LightboxViewModel` mit `MergeGalleryActions` und Serien-Dienst (Marke, „Keine Serie“). |
+| W21 | behoben | Test ohne eigenes Ergebnis: nach dem Lösen steht die Serie sofort unter „offen“. |
+| W22 | behoben | Fake liefert Leseweg und Bits je Quelle; nach dem Wechsel auf JPEG verschwinden DNG- und 16-bit-Angaben. |
+| S1 | behoben | „Automatisch“ zählt ein DNG neben einem JPEG nur lokal; Sitzung/Stapel ohne Download-Zustimmung lesen solche Fotos aus dem JPEG; fehlendes DNG ist nicht lesbar. |
+| S2 | behoben | = H3; mit echtem Hugin nachgestellt: `nona` bricht mit „uses UINT16 valued pixel, while … uses: UINT8“ ab (Code 1). |
+| S3 | behoben | Nicht löschbares fremdes Paket → Abbruch statt Entpacken; „bereit“ nur mit positivem Prüf-Vermerk — Hugin meldet sich deshalb erst nach dem Vermerk (nicht schon nach dem Entpacken, dann hieß es „nicht geprüft“ und danach kam keine Meldung mehr; Selbst-Review). |
+| S4 | behoben | Eine Prüfung ohne Raw-Bilderweiterung gilt 30 s, danach wird neu gefragt. |
+| S5 | behoben | Zeitüberschreitung eines optionalen Schritts lässt ihn aus (wie ein Fehler), der Lauf geht weiter. |
+| S6 | behoben | RAW + JPEG/HEIC/HEIF/TIFF/PNG desselben Stamms ist ein Foto; Geschwister aus dem Katalog mit Vorzug JPEG; jedes Geschwister gehört nur einem Foto (JPEG und TIFF desselben Stamms gewählt bekamen sonst beide dasselbe DNG; Selbst-Review). |
+| S7 | behoben | Für „Automatisch“ zählen nur Fotos mit einer nutzbaren (oder nur in OneDrive liegenden) Fassung. |
+| S8 | behoben | Siehe Nr. 3: gemessen, Fehlerberichte entstanden; jetzt verhindert (je Prozess), Hugin bleibt erlaubt. |
+| S9 | behoben | Schließen wartet bis 10 s auf laufende Werkzeuge, dann erst Ordner löschen; die Aufräumrunde fängt Fehler je Ordner. |
+| S10 | behoben | 16 bit nur, wenn eine eingebundene Quelle 16 bit ist; das Rezept nimmt die tatsächlich gerechneten Bits. |
+| S11 | behoben | JPEG-/TIFF-Kante und 4 GiB prüft das Fertigstellen am Zuschnitt; vor `nona` nur noch der Speicher. Der Hilfsprozess startet mit `OPENCV_IO_MAX_IMAGE_PIXELS` = 2^34 (OpenCV liest sonst höchstens 2^30 Pixel — ein Hugin-Ergebnis über ≈ 1,07 Gigapixel vor dem Zuschnitt wäre „nicht lesbar“; Selbst-Review). |
+| S12 | behoben | Nach dem Beenden von `msiexec` warten; Aufräumen im Fehlerfall verdeckt den Grund nicht; Entfernen/Neu-Entpacken benennt erst um (eindeutiger Name, ein gesperrter Rest sperrt kein weiteres Entfernen) — in Benutzung bleibt alles. |
+| S13 | behoben | Prozessbaum-Test verlangt den laufenden Kindprozess im Windows-Auftrag; der Weg ohne kurzen Namen wird immer geprüft. |
+| S14 | behoben | Erreichbarkeit der Bibliothek auf eigenem Thread (`LongRunning`) statt im Thread-Pool; Frist bleibt. |
+| H1 | behoben | Über 2 GB liest `imread` vom werkzeugtauglichen Pfad; Test belegt, dass der mehrzeilige Puffer scheitert, und erzwingt den neuen Weg. |
+| H2 | behoben | GainMap der Liste 2 in Koordinaten der aktiven Fläche (Ursprung 0/0). |
+| H3 | behoben | Vorbereiten mit 16 bit: alle Quellen 16 bit (× 257), sobald eine selbst entwickelt wird. |
+| H4 | behoben | Speicherschätzung (Hilfsprozess und Lumora) zählt in einer 16-bit-Kette alle Quellen mit 6 Byte je Pixel. |
+| H5 | behoben | Mehrere Kameramodelle: Median des Weißpunkts (xy), je Bild zurückgerechnet (`RawDevelopSpec.WhiteXy`); ein Modell wie bisher. |
+| H6 | behoben | Jede GainMap der Liste 3 auf ihre Ebenen und Fläche (mehrere Karten multiplizieren sich). |
+| H7 | behoben | Jeder Lückenpixel nur einmal überblendet (von der ersten Kachel), Abstand zum Lückenrand über den Kachelrand hinaus. |
+| H8 | behoben | Schärfung: Randzeilen eines Streifens aus der ungeschärften Kopie des vorigen. |
+| H9 | behoben | Fertigstellen gibt das Panorama in jedem Fehlerfall frei. |
+| H10 | behoben | LaMa-Ausschnitte nur bei bestandener Prüfung (Rendern und Fertigstellen). |
+| H11 | behoben | Meldungen von `IOException`/`UnauthorizedAccessException` gehen ohne Pfad hinaus: Typ und Grund in eigenen Worten (Datenträger voll, kein Zugriff, in Benutzung, nicht gefunden) bzw. der Windows-Code. |
+| H12 | behoben | Kopf-Prüfung: höchstens 65 535 px je Seite, aktive Fläche im Rohbild, Streifen bzw. Kacheln decken das Rohbild und liegen in der Datei. |
+| H13 | teilweise | Ergänzt: Liste 2 mit Versatz, drei GainMaps, BGGR/GRBG/GBRG, 8 bit mit Linearisierung, Zeilen-Weg in `ReadFileToMat` (H1). Nicht: Kacheln, Schwarzwert-Versatz — kein Befund dazu, Aufwand im Testschreiber. |
+| H14 | behoben | Kanten-Grenze beim Rendern `Math.Min` (nie über der Anfrage); `FinishRequest.MaxEdge` wird jetzt gelesen (S11), dazu `MaxFileBytes`. |
+| T | Ursache gefunden, behoben | Siehe Nr. 4. |
+
+### 3. Hugin in der versteckten Bibliothek (S8)
+
+Geprüft nativ außerhalb des Claude-Containers mit einem kleinen Testprogramm statt Hugin (Kindprozess wie bei Lumora: Windows-Auftrag mit
+`KILL_ON_JOB_CLOSE | DIE_ON_UNHANDLED_EXCEPTION`, nach dem Start zugewiesen), Abbruch über `abort` (UCRT), `RaiseFailFastException` und
+eine Zugriffsverletzung; danach `%LOCALAPPDATA%\Microsoft\Windows\WER`, `%ProgramData%\Microsoft\Windows\WER` und
+`%LOCALAPPDATA%\CrashDumps` verglichen und mitgeschrieben. Keine Einstellung des Systems und keine Registry geändert (nur gelesen: WER ist an,
+der Schlüssel `LocalDumps` besteht — damit legt Windows für jedes Programm Speicherabzüge an).
+- **Nur Auftrag (bis 0.5.58):** in allen drei Fällen ein Bericht `ReportArchive\AppCrash_…` samt Metadaten in `ProgramData\…\WER` und ein
+  Speicherabzug von 1,5 MB in `%LOCALAPPDATA%\CrashDumps` — in der versteckten Bibliothek läge dort der Speicher eines Hugin-Werkzeugs (Pfade
+  im Container, Bilddaten). Nachtrag 0.5.58 Nr. 7/9 („ein Absturz schreibt keinen Bericht“) war für Fail-Fast falsch; nur ein unbehandelter
+  .NET-Fehler blieb ohne Bericht.
+- **Auftrag + Fehlerbehandlung `SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS`** (nur um den Start in Lumora gesetzt, danach zurück; der
+  Kindprozess erbt sie): in allen drei Fällen kein Bericht, kein Abzug, keine Metadaten-Datei — nur leere Merkdateien des WER-Dienstes, die er
+  sofort wieder löscht (wie bei jedem Absturz irgendwo im System).
+- **Entscheidung:** pro Prozess sicher verhinderbar und so belegt → **Hugin bleibt in der versteckten Sitzung erlaubt**;
+  `HuginProcessJob.StartWithoutErrorReports` startet jedes Werkzeug so. Test `Werkzeug_erbt_die_Fehlerbehandlung_ohne_Windows_Fehlerbericht`
+  liest die Fehlerbehandlung des laufenden Werkzeugs (`NtQueryInformationProcess`) und prüft, dass Lumora seine eigene behält.
+
+### 4. Schwankender Integrations-Test mit echtem Hugin (T)
+
+Nicht die Last: Er schlug auch einzeln fehl (2 von 10 Läufen), Meldung „großer Restfehler … die Kette ist gekippt“. Ursache: `cpfind` wählt
+die Kontrollpunkte mit Zufall — bei denselben fünf Quellen 107–114 Punkte, auch mit einem Kern —, und ohne Gimbal-Startlage landet die
+Optimierung mit manchen Punktmengen in einer gekippten Kette (Restfehler 4–64 px statt ≈ 0,3 px nach den Ausreißer-Runden; nachgestellt mit
+den gespeicherten Quellen und Projekten). Die Ausreißer-Runden helfen dann nicht, weil eine Runde ein Foto abtrennen würde. **Behoben:**
+ohne Gimbal bis zu zweimal neu ausrichten, solange der Restfehler die Prüfung nicht besteht — mit `--ransaciter=10000` (Standard 1 000;
+robustere Paare, andere Punkte; mit denselben Einstellungen kam einmal dieselbe Punktmenge wieder). Behalten wird der Lauf mit weniger
+Problemen der Prüfung, bei gleich vielen der mit nicht mehr ausgelassenen Fotos und kleinerem Restfehler; scheitert ein weiterer Lauf (zu
+wenige Merkmale, Zeitgrenze), bleibt der vorige. Kostet nur im Fehlerfall weitere `cpfind`-Läufe (bei Drohnen mit Gimbal nie). Gemessen
+(Test einzeln, echtes Hugin 2026.0.0): ohne Wiederholung 8 von 10 grün; mit einer Wiederholung 11 von 12 (drei schlechte erste Läufe, zwei
+behoben — der dritte landete erneut schief, 8,3 → 29,9 px); mit zwei Wiederholungen 15 von 15 (drei schlechte erste Läufe, alle im ersten
+weiteren Lauf behoben). Etwa jeder vierte Lauf ohne Startlage kippt, unabhängig vom vorigen — mit zwei Wiederholungen bleibt rechnerisch ≈
+1,5 %. `SeriesProbePreviewTests` kippte in diesem Bau einmal (`Ohne_genug_Vorschaubilder_geht_es_nicht_mit_Grund`, einzeln immer grün); die
+Erreichbarkeit der Bibliothek lief bis jetzt über den Thread-Pool (S14) — ob das die Ursache war, ist nicht belegt: nach der Änderung in 10
+Läufen der Klassen `SeriesProbePreviewTests`, `HuginFinishTests` und `MergeServiceTests` und in allen vollen Läufen unten grün, nicht wieder
+aufgetreten (auch `Geaenderte_Serie_macht_ungueltig_und_entfernte_wird_aufgeraeumt` nicht, der vor 0.5.59 gelegentlich kippte). Der Test
+schreibt jetzt den Grund des Scheiterns mit, falls er wieder kippt.
+
+### 5. Selbst-Review (Code-Review, Stufe „medium“)
+
+Zehn Meldungen. **Behoben:** (1) ein gescheiterter weiterer Ausrichtungs-Lauf warf die erste, brauchbare Ausrichtung weg (Nr. 4);
+(2) OpenCV-Lesegrenze 2^30 Pixel für Hugin-Ergebnisse vor dem Zuschnitt (S11); (4) dasselbe DNG für JPEG und TIFF desselben Stamms (S6);
+(6) gesperrter Rest „.remove“ und (7) gesperrter Rest „.extract“ hielten Entfernen auf (S12); (8) Zähler der selbsttätigen Probe-Anforderung
+je Serie (W9); (9) Meldung „nicht geprüft“ während des Ladens und keine nach dem Prüf-Vermerk (S3); (10) Datei-Fehler mit Grund statt nur Typ
+(H11). **Zurückgewiesen:** (3) „Weiß nach der Vignettierungs-Korrektur gemessen bleicht ungesättigte Ecken aus“ — gewollt: gemessen wird die
+Helligkeit der Szene, nicht der Sensorwert. Ein Himmel, der in der Ecke nach der Korrektur beim 1,8-Fachen der Sättigung liegt, ist in der
+Bildmitte gesättigt und wird dort genauso nach Weiß gezogen; vor der Korrektur gemessen hinge der Übergang von der Lage im Bild ab (je Bild
+Ellipsen, Nr. 1). (5) „Fenster lässt Fotos mit DNG nur in OneDrive ganz aus, statt das JPEG zu nehmen“ — mit ausdrücklich gewählter Quelle
+„RAW“ sagt die Frage „Ohne diese Fotos“, und so bleibt es; aus dem JPEG zu lesen wäre eine stille Mischung. „Automatisch“ wählt in dem Fall
+gar nicht erst RAW (S1).
+
+### 6. Prüfläufe vor dem Commit
+
+Nacheinander, Debug-Bau im Worktree (Ausgaben unter `werkzeuge\runs\stufe3-fix\pruef`):
+
+| Lauf | Ergebnis |
+|---|---|
+| `dotnet build Lumora.slnx -c Debug` | 0 Warnungen, 0 Fehler |
+| Unit (`Lumora.Tests`) | 1 824 grün, 4 übersprungen (2 min 13 s) |
+| Imaging ohne Hugin | 193 grün, 1 übersprungen (der Test mit echtem Hugin; 2 min 50 s) |
+| Imaging mit `LUMORA_HUGIN_DIR` | 194 grün (3 min 5 s) |
+| WPF, zweimal | je 1 490 grün, 9 übersprungen (1 min 51 s / 1 min 52 s). Der erste Durchgang fand den Größen-Test aus 0.5.57, der „Voll“ noch ausgegraut erwartete — an die Entscheidung W6 angepasst, danach zweimal grün |
+| Integrations-Test mit echtem Hugin einzeln | 15 von 15 (Nr. 4) |
+| `SeriesProbePreviewTests` + `HuginFinishTests` + `MergeServiceTests` | 10 von 10 |
+| Rauchtest ohne Hugin (frische Kopie der Testbibliothek) | 66 OK, 0 Fehler (322 s) |
+| Rauchtest mit `LUMORA_HUGIN_DIR` | 66 OK, 0 Fehler (341 s; Hugin richtete 3/3 Fotos mit 0,1 px aus) |
+
+### 7. Offen
+
+- **Abnahme Stufe 3** bei Herbert offen, dazu die Bildfehler am eigenen Bildschirm (Vorher/Nachher-Bilder unter `werkzeuge\runs\stufe3-fix`).
+- **Belichtung im Gegenlicht** bleibt wie in 0.5.58 (Auftrag: Gesamthelligkeit nicht ändern) — ob das Bild insgesamt heller soll, entscheidet
+  Herbert; Kugel-15 bleibt deshalb bei ΔE ≈ 13,5 zu Photoshop (Photoshop ist bearbeitet). Kugel-14 ΔE 4,23 → 4,54: Schein und Sonne sind
+  jetzt heller als im Photoshop-Bild.
+- **Weiß nach dem Tonwert-Abgleich:** der Abgleich auf die Referenz bildet das hellste Weiß auf ≈ 247 statt 255 ab (Sonne L* 97 statt 100).
+- **Himmel nahe der Sonne** ist heller als vorher (weicher Schein statt Himmelsfarbe bis an die Scheibe) — gewollt, aber von Herbert
+  anzusehen.
+- **Hugin-Ergebnis** mit der neuen Entwicklung nicht eigens nachgemessen (gleiche Entwicklung, gleiche Nachbearbeitung).
+- **H13 teilweise:** Kacheln und Schwarzwert-Versatz im Testschreiber nicht abgedeckt.
+- **LaMa** mit Hugin weiter nur mit dem Ersatz-Füller getestet.
+- **`SeriesProbePreviewTests`:** kippte vor 0.5.59 gelegentlich in der ganzen Folge; danach nicht mehr beobachtet, Ursache nicht belegt
+  (Verdacht: Last im Thread-Pool, S14). Der Test schreibt den Grund jetzt mit.

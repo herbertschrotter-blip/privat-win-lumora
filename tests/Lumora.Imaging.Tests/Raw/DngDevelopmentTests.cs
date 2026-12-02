@@ -109,6 +109,32 @@ public sealed class DngDevelopmentTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(new[] { 2, 1, 1, 0 }, false)] // BGGR
+    [InlineData(new[] { 1, 0, 2, 1 }, false)] // GRBG
+    [InlineData(new[] { 1, 2, 0, 1 }, false)] // GBRG
+    [InlineData(new[] { 0, 1, 1, 2 }, true)] // RGGB, 8 bit mit Linearisierungstabelle
+    public void Andere_Bayer_Muster_und_8_bit_mit_Linearisierung_treffen_die_Farben(int[] cfa, bool eightBit)
+    {
+        // H13: bisher nur RGGB in 16 bit geprüft
+        using var img = Patches(out var fields);
+        var o = new SyntheticDng.Options { Cfa = cfa, EightBitLinearized = eightBit };
+        var path = WriteDng(img, o, $"cfa-{string.Join("", cfa)}-{eightBit}.dng");
+        var h = DngHeader.Read(path);
+        h.IsSupported.Should().BeTrue(h.Unsupported);
+        h.CfaPattern.Should().Equal(cfa);
+        (h.BitsPerSample, h.Linearization is not null).Should().Be((eightBit ? 8 : 16, eightBit));
+        using var dev = DngDeveloper.Develop(h, path, Plain(h, o), 1, 0, sixteen: true, CancellationToken.None);
+        var tolerance = eightBit ? 6.0 : 3.5; // 8 bit (Quadratwurzel) ist in den Tiefen gröber
+        foreach (var (bgr, box) in fields)
+        {
+            var m = Mean8(dev, new Rect(box.X - 2, box.Y - 2, box.Width, box.Height) & new Rect(0, 0, dev.Width, dev.Height));
+            Math.Abs(m.Val0 - bgr.Val0).Should().BeLessThan(tolerance, $"Blau von {bgr}");
+            Math.Abs(m.Val1 - bgr.Val1).Should().BeLessThan(tolerance, $"Grün von {bgr}");
+            Math.Abs(m.Val2 - bgr.Val2).Should().BeLessThan(tolerance, $"Rot von {bgr}");
+        }
+    }
+
     [Fact]
     public void Weissabgleich_der_Serie_gilt_fuer_alle_Bilder()
     {

@@ -39,8 +39,11 @@ internal sealed class FakeSeriesService : ISeriesService
             new DateTime(2025, 6, 14, 10, 42, 5), new DateTime(2025, 6, 14, 10, 42, 56), "Testkamera X1",
             reasons ?? ["dji-folder", "gimbal-rows:8-8-8-2", "yaw-span:360", "same-camera"], 100 + id, "sig", state, merged, merged ? [999] : []);
 
+    /// <summary>Serien-Marken je Datei (Lightbox-Rechtsklick, Nachtrag 0.5.59 W20).</summary>
+    public Dictionary<int, SeriesMark> Marks { get; } = new();
+
     public Task<IReadOnlyDictionary<int, SeriesMark>> GetMarksAsync(IReadOnlyCollection<int> fileIds, CancellationToken ct = default)
-        => Task.FromResult<IReadOnlyDictionary<int, SeriesMark>>(new Dictionary<int, SeriesMark>());
+        => Task.FromResult<IReadOnlyDictionary<int, SeriesMark>>(Marks.Where(m => fileIds.Contains(m.Key)).ToDictionary(m => m.Key, m => m.Value));
 
     public Task<IReadOnlyList<SeriesSummary>> ListAsync(SeriesQuery query, CancellationToken ct = default)
     {

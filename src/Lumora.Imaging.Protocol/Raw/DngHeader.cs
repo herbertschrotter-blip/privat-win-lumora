@@ -477,7 +477,56 @@ public sealed class DngHeader
                 return "header";
             }
 
-            return null;
+            return Plausible() ? null : "header";
+        }
+
+        /// <summary>
+        /// Maße passen zu den Daten (Nachtrag 0.5.59 H12): aktive Fläche im Rohbild, höchstens 65 535 px je Seite, Streifen bzw. Kacheln
+        /// decken das Rohbild und liegen in der Datei — sonst forderte ein beschädigter Kopf (z. B. Breite 0x7FFFFFFF) beim Entwickeln
+        /// gigabyteweise Speicher an und der Hilfsprozess endete mit „zu wenig Arbeitsspeicher“, bei jedem Versuch.
+        /// </summary>
+        private bool Plausible()
+        {
+            if (h.RawWidth > 65_535 || h.RawHeight > 65_535)
+            {
+                return false;
+            }
+
+            if (h.ActiveArea is { Length: 4 } a && (a[0] < 0 || a[1] < 0 || a[2] > h.RawHeight || a[3] > h.RawWidth || a[2] <= a[0] || a[3] <= a[1]))
+            {
+                return false;
+            }
+
+            var bytes = h.BitsPerSample / 8;
+            var length = stream.Length;
+            if (h.TileWidth > 0 && h.TileLength > 0)
+            {
+                long across = (h.RawWidth + h.TileWidth - 1) / h.TileWidth, down = (h.RawHeight + h.TileLength - 1) / h.TileLength;
+                var tileBytes = (long)h.TileWidth * h.TileLength * bytes;
+                return h.TileWidth <= 65_535 && h.TileLength <= 65_535 && h.TileOffsets.Length >= across * down
+                       && h.TileOffsets.All(o => o >= 0 && o + tileBytes <= length);
+            }
+
+            var rows = Math.Max(1, h.RowsPerStrip);
+            var stripsNeeded = (h.RawHeight + (long)rows - 1) / rows;
+            if (h.StripOffsets.Length < stripsNeeded)
+            {
+                return false;
+            }
+
+            var rowBytes = (long)h.RawWidth * bytes;
+            for (var i = 0; i < stripsNeeded; i++)
+            {
+                var stripRows = Math.Min(rows, h.RawHeight - (long)i * rows);
+                var need = stripRows * rowBytes;
+                if (h.StripOffsets[i] < 0 || h.StripOffsets[i] + need > length
+                    || (h.StripByteCounts.Length > i && h.StripByteCounts[i] < need))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         /// <summary>Bayer-Muster 2 × 2: zwei Grün auf einer Diagonale, Rot und Blau auf der anderen (RGGB, BGGR, GRBG, GBRG).</summary>

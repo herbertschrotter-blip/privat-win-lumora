@@ -149,6 +149,9 @@ public sealed class ImagingWorkerProcess : IAsyncDisposable
         info.Environment["OPENCV_OPENCL_DEVICE"] = "disabled";
         info.Environment["OPENCV_OPENCL_CACHE_ENABLE"] = "0";
         info.Environment["OPENCV_TEMP_PATH"] = tempRoot;
+        // OpenCV liest höchstens 2^30 Pixel je Bild (imread/imdecode) — ein Hugin-Ergebnis wird erst nach dem Zuschnitt auf die Formatgrenzen
+        // verkleinert (Nachtrag 0.5.59 S11) und darf größer sein; begrenzt wird es vorher durch den Speicher (PeakBytes)
+        info.Environment["OPENCV_IO_MAX_IMAGE_PIXELS"] = WorkerLimits.MaxReadPixels.ToString(System.Globalization.CultureInfo.InvariantCulture);
         // Keine Absturz-Abbilder der .NET-Laufzeit (sie lägen außerhalb des Containers, 0.5.48) — nur für diesen Prozess
         info.Environment["DOTNET_DbgEnableMiniDump"] = "0";
         info.Environment["DOTNET_EnableCrashReport"] = "0";

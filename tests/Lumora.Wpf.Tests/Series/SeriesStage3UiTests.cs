@@ -122,6 +122,83 @@ public sealed class SeriesStage3UiTests : IDisposable
         vm.ProbeText.Should().Be("Probe-Vorschau aus den Vorschaubildern — ungefähr, das Fenster rechnet genauer");
     });
 
+    [Fact]
+    public Task Probe_Vorschau_fordert_selbst_neu_an_wenn_eine_abgebrochene_Rechnung_endet() => OnUiAsync(async () =>
+    {
+        // W9: A → B → A binnen einer Sekunde: der Dienst meldet für A noch „rechnet“ (abgebrochen, nicht beendet) — endet das mit „wartet“,
+        // fordert die Leiste selbst neu an, statt „Probe-Vorschau wartet“ stehen zu lassen
+        var image = Path.Combine(_root, "neu.jpg");
+        TestImages.SaveJpeg(image, TestImages.LeftRedRightBlue(200, 50));
+        var service = new FakeSeriesService();
+        service.Series[1] = FakeSeriesService.Summary(1);
+        var probe = new FakeProbe { Result = id => new SeriesProbe(id, SeriesProbeState.Ready, image, 200, 50, UsedThumbnails: 26, TotalPhotos: 26) };
+        probe.RunningIds.Add(1);
+        var vm = new GallerySeriesViewModel(service, new FakeSeriesHost(), probe: probe);
+
+        await vm.OpenSeriesAsync(1);
+        await WaitUntilAsync(() => vm.IsProbeRunning, "rechnet laut Dienst");
+        probe.Requested.Should().BeEmpty();
+
+        probe.RunningIds.Remove(1);
+        await Task.Run(() => probe.Raise(new SeriesProbe(1, SeriesProbeState.None)));
+        await WaitUntilAsync(() => vm.IsProbeReady, "selbst neu angefordert");
+        probe.Requested.Should().Equal(1);
+    });
+
+    [Fact]
+    public Task Probe_Vorschau_zaehlt_die_selbsttaetigen_Anforderungen_je_Serie() => OnUiAsync(async () =>
+    {
+        // Review 0.5.59: nach zwei selbsttätigen Anforderungen für eine Serie bekam die nächste Serie keine mehr (Zähler nicht zurückgesetzt)
+        var service = new FakeSeriesService();
+        service.Series[1] = FakeSeriesService.Summary(1);
+        service.Series[2] = FakeSeriesService.Summary(2);
+        var probe = new FakeProbe { Result = id => new SeriesProbe(id, SeriesProbeState.Running) };
+        probe.RunningIds.UnionWith([1, 2]);
+        var vm = new GallerySeriesViewModel(service, new FakeSeriesHost(), probe: probe);
+
+        await vm.OpenSeriesAsync(1);
+        await WaitUntilAsync(() => vm.IsProbeRunning);
+        probe.RunningIds.Remove(1);
+        for (var i = 1; i <= 2; i++)
+        {
+            await Task.Run(() => probe.Raise(new SeriesProbe(1, SeriesProbeState.None)));
+            var expected = i;
+            await WaitUntilAsync(() => probe.Requested.Count == expected, "selbst neu angefordert");
+        }
+
+        await vm.OpenSeriesAsync(2);
+        await WaitUntilAsync(() => vm.IsProbeRunning);
+        probe.RunningIds.Remove(2);
+        await Task.Run(() => probe.Raise(new SeriesProbe(2, SeriesProbeState.None)));
+        await WaitUntilAsync(() => probe.Requested.Contains(2), "neue Serie, neuer Zähler");
+    });
+
+    [Fact]
+    public Task Probe_Vorschau_ein_altes_Bild_ueberschreibt_kein_spaeteres_rechnet() => OnUiAsync(async () =>
+    {
+        // W10: das Bild eines „bereit“ lädt abseits des UI-Threads — kam inzwischen „rechnet“, gilt das neuere
+        var image = Path.Combine(_root, "alt.jpg");
+        TestImages.SaveJpeg(image, TestImages.LeftRedRightBlue(400, 100));
+        var service = new FakeSeriesService();
+        service.Series[1] = FakeSeriesService.Summary(1);
+        var probe = new FakeProbe { Cached = id => new SeriesProbe(id, SeriesProbeState.Ready, image, 400, 100, UsedThumbnails: 26, TotalPhotos: 26) };
+        var vm = new GallerySeriesViewModel(service, new FakeSeriesHost(), probe: probe);
+        await vm.OpenSeriesAsync(1);
+        await WaitUntilAsync(() => vm.IsProbeReady);
+
+        probe.RunningIds.Add(1);
+        probe.Cached = null;
+        await Task.Run(() =>
+        {
+            probe.Raise(new SeriesProbe(1, SeriesProbeState.Ready, image, 400, 100, UsedThumbnails: 26, TotalPhotos: 26));
+            probe.Raise(new SeriesProbe(1, SeriesProbeState.Running));
+        });
+        await WaitUntilAsync(() => vm.IsProbeRunning, "rechnet");
+        await Task.Delay(300);
+        vm.IsProbeRunning.Should().BeTrue("das ältere Bild kommt später an und gilt nicht mehr");
+        vm.IsProbeReady.Should().BeFalse();
+    });
+
     // ---- Stapel-Dialog ----------------------------------------------------------------------------------------------
 
     [Fact]

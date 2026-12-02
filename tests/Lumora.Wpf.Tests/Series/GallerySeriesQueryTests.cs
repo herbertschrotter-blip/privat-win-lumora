@@ -184,6 +184,22 @@ public sealed class GallerySeriesQueryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Ohne_eigenes_Ergebnis_ist_die_Serie_nach_dem_Loesen_sofort_wieder_offen()
+    {
+        // W21: im Fall oben bleibt das eigene Ergebnis — „sofort wieder offen“ war so nicht prüfbar; hier gibt es nur die falsch
+        // zugeordnete Datei eines anderen Programms
+        var series = new SeriesService(_db.Factory, new SeriesSettingsStore(_db.Factory));
+        var external = await AddSeriesResultAsync(_folder, "p_0_photoshop.jpg", Lumora.Services.Merge.MergedPhotoInfo.ExternalTools);
+        (await IdsAsync(Query(new GallerySeriesFilter(null, SeriesStateFilter.Merged, false)))).Should().Equal(_files.Take(3));
+        (await IdsAsync(Query(new GallerySeriesFilter(null, SeriesStateFilter.Open, false)))).Should().BeEmpty();
+
+        (await series.DetachExternalResultAsync(external)).Should().BeTrue();
+
+        (await IdsAsync(Query(new GallerySeriesFilter(null, SeriesStateFilter.Open, false)))).Should().Equal(_files.Take(3), "sofort wieder offen");
+        (await IdsAsync(Query(new GallerySeriesFilter(null, SeriesStateFilter.Merged, false)))).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Intelligentes_Album_mit_Arten_und_Zustand_zeigt_dieselben_Serien_wie_die_Galerie()
     {
         var filter = new Lumora.Services.Albums.SmartAlbumFilter { Series = new Lumora.Services.Albums.SmartAlbumSeries(["Panorama"], "Open", false) };

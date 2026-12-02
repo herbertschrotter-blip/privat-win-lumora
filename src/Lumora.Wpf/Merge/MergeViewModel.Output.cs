@@ -21,9 +21,26 @@ namespace Lumora.Merge;
 public sealed partial class MergeViewModel
 {
     private MergeSourceChoice _source = MergeSourceChoice.Auto;
+    private MergeSourceChoice _appliedSource = MergeSourceChoice.Auto;
     private MergeSize _wantedSize = MergeSize.Full;
     private bool _inpaintReady;
     private int _analysisVersion;
+
+    /// <summary>Ein Wechsel der Quelle läuft (neue Analyse): Optionen rechnen bis dahin nicht auf der alten Sitzung (W11).</summary>
+    private int _changingSource;
+
+    /// <summary>Ergebnis eines Wechsels der Quelle.</summary>
+    internal enum SourceChange
+    {
+        /// <summary>Neue Analyse angewandt (neue Vorschau-Sitzung).</summary>
+        Applied,
+
+        /// <summary>Eine jüngere Wahl ist unterwegs — sie entscheidet.</summary>
+        Superseded,
+
+        /// <summary>Nicht gewechselt (Fehler, abgebrochene Rückfrage, gesperrt).</summary>
+        Failed,
+    }
 
     /// <summary>Hinweise zur Quelle (rechts unter „Quelle“): Leseweg, Raw-Bilderweiterung, nicht lesbare DNG mit Grund.</summary>
     public ObservableCollection<string> SourceHints { get; } = [];
@@ -69,7 +86,6 @@ public sealed partial class MergeViewModel
             return;
         }
 
-        var before = _source;
         _source = choice;
         NotifySource();
         if (_suppress || !_loaded)
@@ -77,20 +93,26 @@ public sealed partial class MergeViewModel
             return;
         }
 
-        _ = ApplySourceChoiceAsync(before, choice);
+        _ = ApplySourceChoiceAsync(choice);
     }
 
-    /// <summary>Wechsel ausführen; gemerkt wird die Wahl erst, wenn die neue Analyse gelang — sonst springt der Knopf zurück.</summary>
-    private async Task ApplySourceChoiceAsync(MergeSourceChoice before, MergeSourceChoice choice)
+    /// <summary>
+    /// Wechsel ausführen; gemerkt wird die Wahl erst, wenn die neue Analyse gelang und angewandt ist. Überholt eine jüngere Wahl diese,
+    /// entscheidet die jüngere (W7: bis 0.5.58 merkte sich auch die überholte); scheitert der Wechsel, springt der Knopf auf die zuletzt
+    /// angewandte Quelle zurück (nicht auf die vorige Wahl, die selbst nie angewandt sein muss).
+    /// </summary>
+    private async Task ApplySourceChoiceAsync(MergeSourceChoice choice)
     {
-        if (await ChangeSourceAsync().ConfigureAwait(true))
+        switch (await ChangeSourceCoreAsync().ConfigureAwait(true))
         {
-            await RememberQuietlyAsync(() => _service.RememberChoicesAsync(choice, null, null, CancellationToken.None)).ConfigureAwait(true);
-        }
-        else if (_source == choice)
-        {
-            _source = before;
-            NotifySource();
+            case SourceChange.Applied when _source == choice:
+                await RememberQuietlyAsync(() => _service.RememberChoicesAsync(choice, null, null, CancellationToken.None)).ConfigureAwait(true);
+                break;
+            case SourceChange.Failed when _source == choice:
+                _source = _appliedSource;
+                NotifySource();
+                RequestUpdate(); // währenddessen geänderte Optionen nachziehen (W11)
+                break;
         }
     }
 
@@ -106,13 +128,38 @@ public sealed partial class MergeViewModel
     /// Quelle gewechselt: andere Dateien (JPEG- statt RAW-Fassung) — neue Analyse mit der Wahl, Filmstreifen neu (Haken bleiben je Foto),
     /// neue Vorschau-Sitzung (richtet neu aus).
     /// </summary>
-    internal async Task<bool> ChangeSourceAsync()
+    internal async Task<bool> ChangeSourceAsync() => await ChangeSourceCoreAsync().ConfigureAwait(true) != SourceChange.Failed;
+
+    private async Task<SourceChange> ChangeSourceCoreAsync()
     {
         if (IsLocked || Phase != MergePhase.Setup || Volatile.Read(ref _disposed) != 0)
         {
-            return false;
+            return SourceChange.Failed;
         }
 
+        _changingSource++;
+        RefreshRecompute();
+        SourceChange result;
+        try
+        {
+            result = await ChangeSourceStepsAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            _changingSource--;
+            RefreshRecompute();
+        }
+
+        if (result == SourceChange.Applied && !IsLocked)
+        {
+            await RestartPreviewAsync().ConfigureAwait(true); // neue Sitzung mit allen inzwischen geänderten Optionen
+        }
+
+        return result;
+    }
+
+    private async Task<SourceChange> ChangeSourceStepsAsync()
+    {
         var version = ++_analysisVersion;
         // je Foto merken, was angehakt war — über alle Fassungen (JPEG-/RAW-Geschwister)
         var checkedPhotos = Sources.Where(s => s.IsChecked).SelectMany(s => s.PhotoFileIds).ToHashSet();
@@ -124,30 +171,52 @@ public sealed partial class MergeViewModel
         }
         catch (OperationCanceledException)
         {
-            return false;
+            return SourceChange.Failed;
         }
         catch (Exception ex) when (ex is MergeException or System.IO.IOException or InvalidOperationException)
         {
             _logger.LogWarning(ex, "Zusammenfügen: Analyse mit anderer Quelle fehlgeschlagen");
             RemoveNotes(MergeNoteKind.Error);
             Notes.Add(new MergeNoteItem("Quelle nicht gewechselt: " + ex.Message, MergeNoteKind.Error));
-            return false;
+            return version == _analysisVersion ? SourceChange.Failed : SourceChange.Superseded;
         }
 
         if (version != _analysisVersion || Volatile.Read(ref _disposed) != 0)
         {
-            return true; // eine jüngere Wahl ist unterwegs — sie entscheidet
+            return SourceChange.Superseded; // eine jüngere Wahl ist unterwegs — sie entscheidet
         }
 
+        // Die andere Fassung liegt (teils) nur in OneDrive: neu fragen — eine frühere Zustimmung galt anderen Dateien (W4, Regel des Projekts:
+        // Platzhalter nie ohne Bestätigung laden). Gefragt wird vor dem Anwenden: „Abbrechen“ lässt Quelle, Filmstreifen und Vorschau, wie sie
+        // waren, und schließt das Fenster nicht (W2: bis 0.5.58 schloss es, und die neue Quelle war gemerkt)
+        var download = false;
+        if (analysis.OnlineOnlyCount > 0)
+        {
+            var answer = await AskOnlineOnlyChoiceAsync(analysis).ConfigureAwait(true);
+            if (answer is null)
+            {
+                return SourceChange.Failed;
+            }
+
+            if (version != _analysisVersion || Volatile.Read(ref _disposed) != 0)
+            {
+                return SourceChange.Superseded;
+            }
+
+            download = answer.Value;
+        }
+
+        _allowOnlineOnly = false;
         _analysis = analysis;
         FillSources(analysis, item => item.PhotoFileIds.Any(checkedPhotos.Contains) || (!item.PhotoFileIds.Any(known.Contains) && item.IsChecked));
         UpdateMethods(analysis);
         ShowAnalysisNotes(analysis);
         UpdateTarget();
+        _appliedSource = _source;
         if (analysis.MixedLibraries)
         {
             Lock(MergeTexts.BlockedMixedLibraries);
-            return true;
+            return SourceChange.Applied;
         }
 
         if (_thumbnails is not null)
@@ -155,14 +224,12 @@ public sealed partial class MergeViewModel
             _ = LoadThumbnailsAsync();
         }
 
-        // die andere Fassung kann nur in OneDrive liegen: fragen wie beim Öffnen (nie still herunterladen)
-        if (analysis.OnlineOnlyCount > 0 && !_allowOnlineOnly && !await AskOnlineOnlyAsync(analysis).ConfigureAwait(true))
+        if (analysis.OnlineOnlyCount > 0)
         {
-            return true;
+            ApplyOnlineOnlyChoice(analysis, download);
         }
 
-        await RestartPreviewAsync().ConfigureAwait(true);
-        return true;
+        return SourceChange.Applied;
     }
 
     /// <summary>Satz und Hinweise zur Quelle aus der Analyse; nach der Vorschau zusätzlich, wie die Quellen wirklich gelesen wurden.</summary>
@@ -332,8 +399,16 @@ public sealed partial class MergeViewModel
             return;
         }
 
+        if (_legacySizes)
+        {
+            Sizes.Clear(); // Zeilen der älteren Sitzung („Größte passende“) ersetzen (W3: sonst blieb eine Zeile ohne Rückruf stehen)
+            _legacySizes = false;
+        }
+
         var order = new[] { MergeSize.Full, MergeSize.K16, MergeSize.K8 };
-        bool Usable(MergeSizeEstimate s) => s.Feasible && !s.SameAsFull;
+        // „Voll“ bleibt immer wählbar (W6, wie Stufe 1): geht die volle Auflösung nicht, nimmt der Hilfsprozess die größte passende Stufe —
+        // die Zeile sagt, auf wie viel Prozent; 16K/8K sind nur wählbar, wenn sie gehen
+        bool Usable(MergeSizeEstimate s) => s.Size == MergeSize.Full || (s.Feasible && !s.SameAsFull);
         var wanted = sizes.FirstOrDefault(s => s.Size == _wantedSize);
         if (wanted is { SameAsFull: true } && sizes.FirstOrDefault(s => s.Size == MergeSize.Full) is { Feasible: true } full)
         {
@@ -358,6 +433,7 @@ public sealed partial class MergeViewModel
                 var dims = string.Create(De, $"{s.Width:N0} × {s.Height:N0} · {MergeTexts.Megapixels(s.Width, s.Height)} · {MergeTexts.Bytes(s.DiskBytes)}");
                 var detail = s.SameAsFull ? "wie die volle Auflösung — das Panorama ist kleiner"
                     : s.Feasible ? dims
+                    : s.Size == MergeSize.Full ? string.Create(De, $"wird auf {Math.Round(s.Scale * 100):0} % verkleinert · {dims} — {s.Reason?.Text ?? "geht nicht"}")
                     : dims + " — " + (s.Reason?.Text ?? "geht nicht");
                 var item = Sizes.FirstOrDefault(i => i.Size == size);
                 if (item is null)
@@ -387,10 +463,13 @@ public sealed partial class MergeViewModel
         OnPropertyChanged(nameof(SelectedSize));
     }
 
+    private bool _legacySizes;
+
     /// <summary>Schätzung ohne Größenliste (ältere Sitzung): volle Auflösung bzw. die größte passende Stufe wie in Stufe 1.</summary>
     private void ApplyLegacySizes(MergeEstimate e)
     {
         Sizes.Clear();
+        _legacySizes = true;
         if (Preview is not { } p)
         {
             return;
@@ -399,13 +478,13 @@ public sealed partial class MergeViewModel
         var full = string.Create(De, $"{p.FullWidth:N0} × {p.FullHeight:N0} · {MergeTexts.Megapixels(p.FullWidth, p.FullHeight)}");
         if (e.Scale >= 0.999)
         {
-            Sizes.Add(new MergeSizeItem(MergeSize.Full, MergeTexts.Size(MergeSize.Full), full, true, true));
+            Sizes.Add(new MergeSizeItem(MergeSize.Full, MergeTexts.Size(MergeSize.Full), full, true, true, OnSizeChosen));
         }
         else
         {
             Sizes.Add(new MergeSizeItem(MergeSize.Full, MergeTexts.Size(MergeSize.Full), full + " — " + (e.Reduction?.Text ?? "geht nicht"), false, false));
             Sizes.Add(new MergeSizeItem(MergeSize.Full, string.Create(De, $"Größte passende · {Math.Round(e.Scale * 100):0} %"),
-                string.Create(De, $"{e.Width:N0} × {e.Height:N0} · {MergeTexts.Megapixels(e.Width, e.Height)}"), true, true));
+                string.Create(De, $"{e.Width:N0} × {e.Height:N0} · {MergeTexts.Megapixels(e.Width, e.Height)}"), true, true, OnSizeChosen));
         }
     }
 
@@ -428,9 +507,14 @@ public sealed partial class MergeViewModel
 
     private async Task CheckInpaintAsync()
     {
+        var before = _inpaintReady;
         try
         {
             _inpaintReady = await _service.IsInpaintModelReadyAsync(_life.Token).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -438,7 +522,11 @@ public sealed partial class MergeViewModel
             _logger.LogDebug(ex, "Zusammenfügen: LaMa-Modell nicht prüfbar");
         }
 
-        UseInpaint = _inpaintReady;
+        if (before != _inpaintReady || !_inpaintReady)
+        {
+            UseInpaint = _inpaintReady; // eine Wahl des Benutzers bleibt, solange sich die Bereitschaft nicht ändert
+        }
+
         NotifyInpaint();
     }
 

@@ -154,6 +154,11 @@ public abstract class FileModelPackageSource : IModelPackageSource
     {
     }
 
+    /// <summary>Nach dem Schreiben des Prüf-Vermerks (Pakete, deren Bereitschaft vom Vermerk abhängt, melden sich dann neu).</summary>
+    protected virtual void OnManifestWritten()
+    {
+    }
+
     /// <summary>
     /// Vor dem Laden: hat die letzte Prüfung falsche Dateien gefunden oder ist eine ältere Version geladen („Update laden…“),
     /// werden alle eigenen Dateien neu geholt — die Anbieter überspringen sonst Dateien mit passender Größe.
@@ -220,6 +225,7 @@ public abstract class FileModelPackageSource : IModelPackageSource
             var temp = ManifestPath + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(new ModelPackageManifest(Definition.Id, Definition.Version, ok, checkedUtc), JsonOptions));
             File.Move(temp, ManifestPath, overwrite: true);
+            OnManifestWritten();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

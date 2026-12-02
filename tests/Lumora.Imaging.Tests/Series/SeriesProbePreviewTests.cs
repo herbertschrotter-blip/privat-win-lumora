@@ -177,7 +177,7 @@ public sealed class SeriesProbePreviewTests : IAsyncLifetime
         using var service = Service(storage);
         var probe = await service.RequestAsync(seriesId);
         probe.State.Should().Be(SeriesProbeState.Failed);
-        probe.ReasonCode.Should().Be("thumbnails:2");
+        probe.ReasonCode.Should().Be("thumbnails:2", probe.Reason); // Grund mitschreiben: kippte einmal in der ganzen Folge (0.5.59)
         probe.Reason.Should().Contain("2 von 5");
     }
 

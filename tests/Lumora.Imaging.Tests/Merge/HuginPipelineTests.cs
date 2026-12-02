@@ -167,6 +167,60 @@ public sealed class HuginPipelineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Zeitueberschreitung_eines_optionalen_Schritts_laesst_ihn_aus()
+    {
+        // S5: bis 0.5.58 ging die Zeitüberschreitung von „autooptimiser -m“ als rohe Ausnahme hinaus (im Stapel brach der ganze Stapel ab)
+        var ids = await SeedAsync();
+        var (service, runner) = Service();
+        runner.TimeOutArg = "-m";
+
+        await using var session = service.OpenPreviewSession(new MergeRequest(ids, Tool: MergeTool.Hugin));
+        var preview = await session.StartAsync();
+
+        preview.CanSave.Should().BeTrue();
+        runner.Calls.Should().Contain(c => c.Tool == "autooptimiser" && c.Arguments.Contains("-m"), "versucht");
+        preview.Notes.Should().NotContain(n => n.Code == "photometric", "ohne Ergebnis der Belichtung");
+    }
+
+    [Fact]
+    public async Task Zu_grosser_Restfehler_ohne_Gimbal_richtet_neu_aus_und_behaelt_den_besten_Lauf()
+    {
+        // T: cpfind wählt mit Zufall — etwa jeder vierte Lauf ohne Startlage landete in einer gekippten Kette (schwankender Integrations-Test)
+        var ids = await SeedAsync();
+        var (service, runner) = Service();
+        runner.CheckptoMeans.Enqueue(300);
+        runner.CheckptoMeans.Enqueue(0.4);
+
+        await using (var session = service.OpenPreviewSession(new MergeRequest(ids, Tool: MergeTool.Hugin)))
+        {
+            var preview = await session.StartAsync();
+            preview.CanSave.Should().BeTrue("der zweite Lauf passt");
+        }
+
+        var finds = runner.Calls.Where(c => c.Tool == "cpfind").ToList();
+        finds.Should().HaveCount(2);
+        finds[0].Arguments.Should().NotContain("--ransaciter=10000");
+        finds[1].Arguments.Should().Contain("--ransaciter=10000");
+
+        // alle Läufe zu ungenau: höchstens AlignRetries weitere, dann bleibt die Prüfung „nicht speicherbar“
+        lock (runner.Calls)
+        {
+            runner.Calls.Clear();
+        }
+
+        runner.CheckptoMeans.Clear();
+        foreach (var mean in new[] { 300.0, 200.0, 250.0, 0.4 })
+        {
+            runner.CheckptoMeans.Enqueue(mean);
+        }
+
+        await using var session2 = service.OpenPreviewSession(new MergeRequest(ids, Tool: MergeTool.Hugin));
+        var failed = await session2.StartAsync();
+        runner.Calls.Count(c => c.Tool == "cpfind").Should().Be(1 + HuginPipeline.AlignRetries);
+        failed.CanSave.Should().BeFalse("auch der beste Lauf (200 px) ist zu ungenau");
+    }
+
+    [Fact]
     public async Task Ohne_Hugin_ist_die_Wahl_gesperrt_mit_Grund()
     {
         var ids = await SeedAsync();
@@ -224,12 +278,18 @@ internal sealed class FakeHuginRunner : IHuginProcessRunner
 
     public string? Fail { get; set; }
 
+    /// <summary>Ein Aufruf von <c>autooptimiser</c> mit diesem Argument endet mit Zeitüberschreitung (z. B. „-m“: Belichtung, optional).</summary>
+    public string? TimeOutArg { get; set; }
+
     /// <summary><c>cpclean -w</c> nimmt dem Paar 1–2 alle Punkte (eine Ausreißer-Runde würde die Kette trennen).</summary>
     public bool PruneSplits { get; set; }
 
     public TaskCompletionSource Blocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public List<string> CanceledTools { get; } = [];
+
+    /// <summary>Mittlerer Restfehler, den die nächsten <c>checkpto</c>-Aufrufe melden (leer: 0,40 px).</summary>
+    public Queue<double> CheckptoMeans { get; } = new();
 
     public async Task<HuginRunResult> RunAsync(HuginRun run, HuginJobControl control, CancellationToken ct)
     {
@@ -250,6 +310,11 @@ internal sealed class FakeHuginRunner : IHuginProcessRunner
                 CanceledTools.Add(run.Tool);
                 throw;
             }
+        }
+
+        if (TimeOutArg is { } arg && run.Tool == "autooptimiser" && run.Arguments.Contains(arg))
+        {
+            throw new HuginToolException(run.Tool, $"Hugin-Werkzeug „{run.Tool}“ hat die Zeitgrenze überschritten.", timedOut: true);
         }
 
         if (run.Tool == Fail)
@@ -300,7 +365,8 @@ internal sealed class FakeHuginRunner : IHuginProcessRunner
                 File.Copy(Input(), Output(), overwrite: true);
                 break;
             case "checkpto":
-                return new HuginRunResult(0, "Control points statistics\n\tMean error        : 0.40\n\tStandard deviation: 0.20\n\tMinimum           : 0.01\n\tMaximum           : 1.50\nAll images are connected.\n");
+                var mean = CheckptoMeans.TryDequeue(out var queued) ? queued : 0.40;
+                return new HuginRunResult(0, string.Create(CultureInfo.InvariantCulture, $"Control points statistics\n\tMean error        : {mean:0.00}\n") + "\tStandard deviation: 0.20\n\tMinimum           : 0.01\n\tMaximum           : 1.50\nAll images are connected.\n");
             case "pano_modify":
             {
                 var p = PtoProject.Load(Input());

@@ -267,6 +267,7 @@ public static class MergeTexts
             "no-raw" => "ohne Rohbild",
             "header" => "Kopf nicht lesbar",
             "raw-format" => "anderes Rohformat (kein DNG)",
+            "missing" => "Datei fehlt",
             _ => "Variante wird nicht unterstützt",
         };
     }

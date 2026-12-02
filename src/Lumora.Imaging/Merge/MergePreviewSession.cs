@@ -108,7 +108,7 @@ internal sealed class MergePreviewSession : IMergePreviewSession
     /// </summary>
     private async Task PrepareSourcesAsync(MergeSourceChoice source, CancellationToken ct)
     {
-        var analysis = await _owner.AnalyzeAsync(Request.FileIds, source, ct).ConfigureAwait(false);
+        var analysis = await _owner.AnalyzeAsync(Request.FileIds, source, Request.AllowOnlineOnlyDownload, ct).ConfigureAwait(false);
         if (_preparedSource is null)
         {
             Analysis = analysis; // beim Start zeigt das Fenster auch eine Analyse, die nicht reicht
@@ -317,8 +317,11 @@ internal sealed class MergePreviewSession : IMergePreviewSession
     /// <summary>Version des Werkzeugs (Hugin: aus der Ausrichtung), sonst null.</summary>
     private string? ToolVersion => Request.Tool == MergeTool.Hugin ? _estimate?.Alignment.Hugin?.ToolVersion ?? _owner.HuginVersion : null;
 
-    /// <summary>Genauigkeit beim Speichern: 16 bit, sobald eine Quelle selbst entwickelt wird (DNG).</summary>
-    private int RenderBits => _estimate?.Sources.Any(s => s.Bits == 16) == true ? 16 : 8;
+    /// <summary>
+    /// Genauigkeit beim Speichern: 16 bit, sobald eine eingebundene Quelle selbst entwickelt wird (DNG) — eine weggefallene zählt nicht
+    /// (Nachtrag 0.5.59 S10: sonst „16 bit“ in Rezept und Lightbox und Zeitschätzung × 1,4, obwohl das einzige DNG fehlte).
+    /// </summary>
+    private int RenderBits => _estimate is { } e && e.Sources.Any(s => s.Bits == 16 && !e.Alignment.Dropped.Contains(s.Index)) ? 16 : 8;
 
     public IReadOnlyList<MergeSourceReport> SourceReports
         => _estimate?.Sources.Where(s => s.Index >= 0 && s.Index < _sources.Count)
@@ -465,10 +468,11 @@ internal sealed class MergePreviewSession : IMergePreviewSession
             return preview.FullPeakBytes; // Hugin: Überblenden bzw. Fertigstellen der ganzen Leinwand (vom Werkzeug geschätzt)
         }
 
-        // Quellen 3 bzw. 6 Byte je Pixel (16 bit), Leinwand 13,4 Byte (Pyramide) plus bei 16 bit das Ergebnis in 16 bit (6 Byte)
+        // Quellen 3 bzw. 6 Byte je Pixel — in einer 16-bit-Kette alle (8-bit-Quellen werden gestreckt, Nachtrag 0.5.59 H4), Leinwand
+        // 13,4 Byte (Pyramide) plus bei 16 bit das Ergebnis in 16 bit (6 Byte)
         var bytesPerSource = _estimate?.Sources is { Count: > 0 } reports
-            ? reports.Sum(r => r.Width * (double)r.Height * (r.Bits == 16 ? 6 : 3))
-            : _sources.Sum(s => (s.Width ?? 4000) * (double)(s.Height ?? 3000) * 3);
+            ? reports.Sum(r => r.Width * (double)r.Height * (bits == 16 ? 6 : 3))
+            : _sources.Sum(s => (s.Width ?? 4000) * (double)(s.Height ?? 3000) * (bits == 16 ? 6 : 3));
         var canvas = preview.FullWidth * (double)preview.FullHeight;
         return (long)(1.25 * (bytesPerSource + canvas * (13.4 + (bits == 16 ? 6 : 0))) + 300e6);
     }
@@ -751,7 +755,7 @@ internal sealed class MergePreviewSession : IMergePreviewSession
             format,
             size,
             _estimate.Sources.Count(r => r.Index >= 0 && r.Index < _sources.Count && !dropped.Contains(r.Index) && (MergeSourceDecode)(int)r.Decoder != MergeSourceDecode.Standard),
-            RenderBits,
+            rendered.Bits is 8 or 16 ? rendered.Bits : RenderBits, // tatsächlich gerechnet (Nachtrag 0.5.59 S10)
             _estimate.Sources.Count(r => r.Index >= 0 && r.Index < _sources.Count && !dropped.Contains(r.Index) && (MergeSourceDecode)(int)r.Decoder == MergeSourceDecode.Dng16),
             Request.Tool == MergeTool.Hugin ? MergeTool.Hugin : null,
             ToolVersion);

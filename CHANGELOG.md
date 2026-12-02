@@ -3,6 +3,63 @@
 Alle nennenswerten Änderungen an Lumora (bis 0.2.48 „PhotoViewer V3“). Format: `[Version] — Datum`, oberster Eintrag = aktuelle Version
 (Versionsquelle für das Commit-Profil in `CLAUDE.md`).
 
+## [0.5.59] — 2026-12-02
+
+### Imaging + Wpf — Panorama Stufe 3: Befunde aus der Prüfung (ADR-0078 Nachtrag 0.5.59)
+- **Sonne als harte weiße Scheibe, lila Säume am Horizont (eigene DNG-Entwicklung):** an den Rohwerten von Kugel-14 und Kugel-15
+  gemessen. Die Drohne sättigt im Gegenlicht zuerst Grün (Weißabgleich R × 3,07, B × 1,73), dann Blau, Rot zuletzt. (1) Ein gesättigtes Grün
+  wurde nur aus Blau geschätzt, mit dem Verhältnis des blauen Himmels ringsum — im weißlicheren Schein und Dunst ist Rot aber höher: Grün
+  zu niedrig, also Magenta-Ring (Kugel-14) bzw. lila Säume (Kugel-15). (2) Wo Grün und Blau sättigten, blieben beide auf ihrer Kappung
+  stehen, das echte Rot dazu ergab Lila (Dunst über den Bergen, Kugel-15 links). (3) Der Schein blieb im Farbton des Himmels (die Schulter
+  erhält den Farbton) und sprang erst an der ganz gesättigten Scheibe nach Weiß; der Belichtungsausgleich der Kette machte die Scheibe
+  danach grau (L* 88). Neu: jeder gesättigte Kanal aus beiden anderen geschätzt, ein gesättigter Kanal ist nie der schwächste und Grün nie
+  magentastichiger als die Umgebung; Lichter weich nach Weiß, je weiter sie über der Sättigung liegen (nach der Vignettierungs-Korrektur
+  gemessen — sonst je Bild Ellipsen); Belichtungsausgleich und Blockverstärkung lassen Weiß weiß (für alle Kanäle derselbe Anteil, kein
+  Farbstich). Seitliche Farbsäume (WarpRectilinear je Ebene) ausgeschlossen: bei der Drohne höchstens 0,5 px in der Ecke. Gesamthelligkeit
+  unverändert außerhalb der Lichter (Kugel-14 L* 42,35 → 42,58, Kugel-15 40,75 → 41,85 — nur Schein und Sonne heller); Ring a* 10–12 → 1–2,
+  Sonne L* 88–89 → 97, lila Anteil im Himmel von Kugel-15 1,25 → 0,48 %. Vorher/Nachher-Bilder außerhalb des Repos.
+- **Entwicklung:** GainMap der Opcode-Liste 2 auf der aktiven Fläche (Handy-DNG), jede GainMap der Liste 3 auf ihre Ebenen und Fläche,
+  gemeinsamer Weißpunkt (xy) bei DNG verschiedener Kameramodelle, Schärfung ohne Streifen alle 512 Zeilen, beschädigter DNG-Kopf
+  (unmögliche Maße, zu kurze Streifen) gilt als nicht lesbar.
+- **Quelle:** „Automatisch“ zählt nur nutzbare Fotos und ein DNG neben einem JPEG nur, wenn es lokal liegt (ein DNG nur in OneDrive brachte
+  Serien ohne Download zum Scheitern, die vorher aus JPEG liefen); ein fehlendes DNG ist nicht lesbar; RAW wird auch mit HEIC/HEIF/TIFF/PNG
+  desselben Stamms ein Foto, jedes DNG gehört nur einem Foto; die Raw-Bilderweiterung wird nach 30 s neu geprüft (bis zum Neustart „fehlt“).
+- **Hugin:** gemischte Auswahl (DNG 16 bit + JPEG) beim Speichern ganz in 16 bit — `nona` lehnt gemischte Pixeltypen ab (mit echtem Hugin
+  nachgestellt); Ergebnisse über 2 GB über `imread` (vorher „nicht lesbar“ nach dem ganzen `enblend`-Lauf), über 2^30 Pixel ebenso lesbar;
+  JPEG-/TIFF-Kante und 4 GiB am fertigen Zuschnitt statt an der Leinwand; Zeitüberschreitung eines optionalen Schritts lässt ihn aus; ohne
+  Gimbal bis zu zweimal neu ausrichten mit mehr RANSAC-Durchgängen, solange der Restfehler die Prüfung nicht besteht (`cpfind` wählt mit
+  Zufall, etwa jeder vierte Lauf kippte — Ursache des schwankenden Integrations-Tests; danach 15 von 15 grün), ein gescheiterter weiterer
+  Lauf lässt den vorigen stehen; Schließen wartet auf laufende Werkzeuge, die Aufräumrunde hält ein gesperrter Ordner nicht mehr auf.
+- **Versteckte Bibliothek / Fehlerberichte:** gemessen — der Windows-Auftrag verhindert bei `abort`/`__fastfail` keinen Bericht: Windows legte
+  einen unter `ProgramData\…\WER\ReportArchive` und einen Speicherabzug unter `%LOCALAPPDATA%\CrashDumps` ab. Jedes Hugin-Werkzeug startet
+  jetzt mit der Fehlerbehandlung „kein Fehlerbericht“ (nur für den Start gesetzt, vom Werkzeug geerbt, keine Einstellung des Systems) — dann
+  entstand in denselben Fällen weder Bericht noch Abzug. Hugin bleibt in der versteckten Sitzung erlaubt.
+- **Hilfsprozess:** Speicherschätzung zählt in einer 16-bit-Kette auch JPEG-Quellen mit 6 Byte je Pixel; LaMa-Ausschnitte nur bei bestandener
+  Prüfung; jeder Lückenpixel wird nur einmal überblendet (keine Stufen an Kachelgrenzen); Meldungen von Datei-Fehlern ohne Pfad, mit Grund (etwa
+  Datenträger voll); Panorama
+  nach einem Fehler beim Fertigstellen freigegeben; Kanten-Grenze beim Rendern nie über der Anfrage.
+- **Modelle & Daten › Hugin:** ein vorhandenes Paket mit falscher Prüfsumme, das sich nicht ersetzen lässt, wird nie entpackt; „bereit“ erst
+  mit positivem Prüf-Vermerk (gemeldet erst danach, nicht schon kurz „nicht geprüft“ beim Laden); Entfernen bzw. Neu-Entpacken, während ein
+  Werkzeug läuft, bricht mit „in Benutzung“ ab statt halb zu löschen, ein gesperrter Rest hält kein späteres Entfernen auf; Abbrechen des Entpackens wird nicht mehr von einem Aufräumfehler verdeckt.
+- **Fenster „Zusammenfügen“:** „Neu berechnen…“ eines Lumora-Panoramas rechnet mit der eigenen Kette, auch wenn Hugin vorgewählt ist;
+  Wechsel der Quelle auf Fotos nur in OneDrive fragt jedes Mal neu, „Abbrechen“ lässt Quelle, Filmstreifen und Vorschau stehen (vorher schloss
+  das Fenster); eine überholte Wahl merkt sich nichts, eine gescheiterte springt auf die zuletzt angewandte Quelle; während des Wechsels
+  rechnet die alte Sitzung nicht mit der neuen Quelle; „Voll“ bleibt wählbar mit „wird auf n % verkleinert“ (wie Stufe 1); Größenliste bleibt
+  während einer neuen Sitzung; Hinweise bei Hugin-Rezept ohne Hugin und bei „Nur verschieben“ mit Hugin; LaMa und Hugin werden beim
+  Aktivieren neu geprüft, ohne Fehler beim Schließen und ohne Umstellen während des Speicherns. Stapel-Dialog bietet „Nur verschieben“ mit
+  Hugin nicht an. Einstellungen: Dateiname-Beispiel mit der Endung der Vorauswahl, Hugin/Raw-Bilderweiterung neu geprüft, sobald der Reiter
+  wieder sichtbar ist. Modelle & Daten bricht beim Schließen auch Downloads von Programmen ab. Probe-Vorschau fordert nach einer abgebrochenen
+  Rechnung selbst neu an (je Serie höchstens zweimal), ein älteres Bild überschreibt kein späteres „rechnet“.
+- **Erreichbarkeit der Bibliothek** auf eigenem Thread statt im Thread-Pool (unter Last galt ein lokaler Ordner als nicht erreichbar).
+- Mockup 28 nachgezogen (Ansichten 5, 12 und 17; nicht neu abgenommen).
+- Tests: Sonne mit Schein ohne Magenta-Ring, Weißanteil, Weiß bleibt weiß beim Ausgleich, Liste 2 mit Versatz der aktiven Fläche, GainMap je
+  Ebene, zwei Kameramodelle, Schärfung an der Streifengrenze, beschädigter Kopf, Bayer-Muster BGGR/GRBG/GBRG und 8 bit mit Linearisierung,
+  Quelle Automatisch mit fehlendem Foto/DNG nur in OneDrive/fehlendem DNG, RAW + TIFF, Vorbereiten gemischt in 16 bit, `imread` über 2 GB,
+  Formatgrenzen am Zuschnitt, keine LaMa-Ausschnitte ohne Prüfung, Fehlermeldung ohne Pfad, Hugin-Werkzeug erbt die Fehlerbehandlung,
+  optionaler Schritt mit Zeitüberschreitung, neu ausrichten bei zu großem Restfehler, OpenCV-Lesegrenze aus der Umgebung des Hilfsprozesses,
+  ein DNG nur einem Foto, Paket (fremdes Paket, Prüf-Vermerk, Meldung erst nach der Prüfung, Entfernen in Benutzung, gesperrter Rest), Fenster (Rezept, OneDrive-Frage,
+  überholte Wahl, Größen, Hinweise, Aktivieren, Leseweg nach dem Wechsel), Stapel-Dialog, Probe-Vorschau, Lightbox-Serie, gelöste Zuordnung.
+
 ## [0.5.58] — 2026-12-02
 
 ### Imaging — Panorama Stufe 3 Teil C: Hugin als Wahl (ADR-0078 Nachtrag 0.5.58)

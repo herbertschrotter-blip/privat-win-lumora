@@ -116,6 +116,7 @@ public sealed class MsiExecExtractor(TimeSpan? timeout = null) : IMsiExtractor
             try
             {
                 process.Kill(entireProcessTree: true);
+                process.WaitForExit(5000); // erst danach aufräumen (S12)
             }
             catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
             {
@@ -222,6 +223,14 @@ public sealed class HuginPackageSource : FileModelPackageSource, IHuginPackage
                 status.InstalledVersion, DiskBytes: status.DiskBytes);
         }
 
+        // bereit nur mit positivem Prüf-Vermerk (S3): scheiterte die Prüfung nach dem Entpacken (etwa eine gesperrte Datei), galt das Paket
+        // bis 0.5.58 als „geladen, nicht geprüft“ — und Hugin als bereit
+        if (status.State == ModelPackageState.Installed && ReadManifest() is not { Ok: true })
+        {
+            return new ModelPackageStatus(ModelPackageState.Broken, "nicht geprüft", "Das Paket wurde noch nicht erfolgreich geprüft — „Prüfen“ bzw. „Neu laden…“.",
+                status.InstalledVersion, DiskBytes: status.DiskBytes);
+        }
+
         return diskSize && status.State is ModelPackageState.Installed or ModelPackageState.UpdateAvailable
             ? status with { DiskBytes = (status.DiskBytes ?? 0) + FolderBytes(ExtractDirectory) }
             : status;
@@ -250,6 +259,11 @@ public sealed class HuginPackageSource : FileModelPackageSource, IHuginPackage
             if (!string.Equals(await ComputeSha256Async(msi, null, ct).ConfigureAwait(false), file.Sha256, StringComparison.OrdinalIgnoreCase))
             {
                 TryDelete(msi);
+                if (File.Exists(msi))
+                {
+                    // nicht löschbar (schreibgeschützt, in Benutzung): nie ein ungeprüftes Paket entpacken (S3)
+                    throw new ModelPackageException($"{file.RelativePath} stimmt nicht mit der Prüfsumme überein und lässt sich nicht ersetzen — bitte die Datei im Modellordner löschen.");
+                }
             }
         }
 
@@ -282,8 +296,9 @@ public sealed class HuginPackageSource : FileModelPackageSource, IHuginPackage
             }
         }
 
+        // keine Meldung hier: bereit ist Hugin erst mit dem Prüf-Vermerk (S3), den die Verwaltung nach der Prüfung schreibt — eine Meldung
+        // dazwischen hieß „nicht geprüft“, und das Fenster „Zusammenfügen“ stellte auf die eigene Kette um (Review 0.5.59)
         await ExtractAsync(msi, progress, ct).ConfigureAwait(false);
-        OnChanged();
     }
 
     /// <summary>In einen frischen Nebenordner entpacken, Werkzeuge prüfen, dann an den Platz des alten Ordners.</summary>
@@ -301,12 +316,13 @@ public sealed class HuginPackageSource : FileModelPackageSource, IHuginPackage
                 throw new ModelPackageException($"Im entpackten Paket fehlen Werkzeuge: {string.Join(", ", missing)}.");
             }
 
-            DeleteDirectory(ExtractDirectory);
+            RemoveExtracted();
             Directory.Move(staging, ExtractDirectory);
         }
         catch
         {
-            DeleteDirectory(staging);
+            // Aufräumen darf den eigentlichen Grund (Abbruch, Zeitgrenze, Fehler) nicht verdecken (S12); ein Rest räumt der nächste Lauf
+            TryDeleteDirectory(staging);
             throw;
         }
     }
@@ -337,20 +353,15 @@ public sealed class HuginPackageSource : FileModelPackageSource, IHuginPackage
             throw new ModelPackageException("Der Hugin-Ordner ist über eine Umgebungsvariable vorgegeben — Lumora entfernt dort nichts.");
         }
 
-        try
-        {
-            DeleteDirectory(ExtractDirectory + ".extract");
-            DeleteDirectory(ExtractDirectory);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            throw new ModelPackageException("Hugin ist gerade in Benutzung (läuft ein Zusammenfügen?). Bitte später erneut versuchen.", ex);
-        }
+        TryDeleteDirectory(ExtractDirectory + ".extract"); // ein gesperrter Rest eines abgebrochenen Entpackens hält Entfernen nicht auf
+        RemoveExtracted();
 
         await base.RemoveAsync(ct).ConfigureAwait(false);
     }
 
     protected override void OnChanged() => _messenger.Send(new ModelPackageChangedMessage(Definition.Id, ComputeStatus().State));
+
+    protected override void OnManifestWritten() => OnChanged();
 
     /// <summary>Anfang der Datei sieht nach HTML aus (Seite statt Datei, z. B. eine Wartezeit-Seite des Spiegels).</summary>
     internal static bool LooksLikeWebPage(string path)
@@ -387,5 +398,48 @@ public sealed class HuginPackageSource : FileModelPackageSource, IHuginPackage
         {
             Directory.Delete(dir, recursive: true);
         }
+    }
+
+    private void TryDeleteDirectory(string dir)
+    {
+        try
+        {
+            DeleteDirectory(dir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.LogDebug("Modelle: Nebenordner von Hugin nicht gelöscht ({Error})", ex.GetType().Name);
+        }
+    }
+
+    /// <summary>
+    /// Entpackten Ordner entfernen — erst beiseite benennen: läuft gerade ein Hugin-Werkzeug daraus, scheitert schon das Umbenennen und
+    /// nichts ist gelöscht (S12; bis 0.5.58 blieb ein halb gelöschter Ordner zurück).
+    /// </summary>
+    private void RemoveExtracted()
+    {
+        if (!Directory.Exists(ExtractDirectory))
+        {
+            return;
+        }
+
+        // Reste früherer Läufe (eine gesperrte Datei) nur versuchen — eindeutiger Name, damit ein Rest nicht jedes weitere Entfernen sperrt
+        var parent = Path.GetDirectoryName(ExtractDirectory)!;
+        foreach (var old in Directory.EnumerateDirectories(parent, Path.GetFileName(ExtractDirectory) + ".remove*"))
+        {
+            TryDeleteDirectory(old);
+        }
+
+        var aside = ExtractDirectory + ".remove-" + Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            Directory.Move(ExtractDirectory, aside);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new ModelPackageException("Hugin ist gerade in Benutzung (läuft ein Zusammenfügen?). Bitte später erneut versuchen.", ex);
+        }
+
+        TryDeleteDirectory(aside);
     }
 }

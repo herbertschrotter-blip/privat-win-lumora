@@ -28,7 +28,9 @@ public static class RootAvailabilityProbe
 
         try
         {
-            return await Task.Run(() => Directory.Exists(rootPath), ct)
+            // eigener Thread statt Thread-Pool: unter Last (viele parallele Rechnungen) begann der Pool-Auftrag erst nach der Frist, und ein
+            // lokaler Ordner galt als nicht erreichbar (ADR-0078 Nachtrag 0.5.59 S14)
+            return await Task.Factory.StartNew(() => Directory.Exists(rootPath), ct, TaskCreationOptions.LongRunning, TaskScheduler.Default)
                 .WaitAsync(GetTimeout(rootPath), ct)
                 .ConfigureAwait(false);
         }

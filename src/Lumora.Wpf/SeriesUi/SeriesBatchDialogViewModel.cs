@@ -22,16 +22,26 @@ public sealed partial class SeriesBatchGroupRow : ObservableObject
 {
     private static readonly CultureInfo De = CultureInfo.GetCultureInfo("de-DE");
 
-    public SeriesBatchGroupRow(SeriesBatchGroup group)
+    /// <param name="hugin">Der Stapel rechnet mit Hugin: „Nur verschieben“ gibt es dann nicht (W14 — bis 0.5.58 wählbar, gerechnet wurde still
+    /// „Automatisch“); ein solcher Vorschlag wird „Automatisch“ mit Grund.</param>
+    public SeriesBatchGroupRow(SeriesBatchGroup group, bool hugin = false)
     {
         Group = group;
         if (group.Method == MergeMethod.Panorama)
         {
             // ohne sicheren Vorschlag steht „Automatisch“ zur Wahl und ist gewählt — nie still eine Aufnahmeart erzwingen
             var suggested = group.Projection ?? PanoramaProjection.Auto;
+            var shiftWithHugin = hugin && suggested == PanoramaProjection.ShiftOnly;
+            if (shiftWithHugin)
+            {
+                suggested = PanoramaProjection.Auto;
+            }
+
             Choices = new[] { PanoramaProjection.Auto, PanoramaProjection.Spherical360, PanoramaProjection.Cylindrical, PanoramaProjection.Perspective, PanoramaProjection.Vertical, PanoramaProjection.ShiftOnly }
                 .Where(p => p != PanoramaProjection.Auto || suggested == PanoramaProjection.Auto)
-                .Select(p => new SeriesProjectionChoice(p, MergeTexts.Projection(p) + (p == suggested ? " (Vorschlag)" : string.Empty)))
+                .Where(p => !hugin || p != PanoramaProjection.ShiftOnly)
+                .Select(p => new SeriesProjectionChoice(p, MergeTexts.Projection(p)
+                    + (p == suggested ? (shiftWithHugin ? " (Vorschlag „Nur verschieben“ — mit Hugin nicht möglich)" : " (Vorschlag)") : string.Empty)))
                 .ToList();
             _selected = Choices.First(c => c.Projection == suggested);
             _initial = _selected;
@@ -250,7 +260,7 @@ public sealed partial class SeriesBatchDialogViewModel : ObservableObject
         Groups.Clear();
         foreach (var group in plan.Groups)
         {
-            var row = new SeriesBatchGroupRow(group);
+            var row = new SeriesBatchGroupRow(group, plan.Tool == MergeTool.Hugin);
             row.PropertyChanged += (_, _) => UpdateEstimate();
             Groups.Add(row);
         }

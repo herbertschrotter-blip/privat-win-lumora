@@ -244,7 +244,7 @@ public sealed partial class ModelPackagesViewModel : ObservableObject, IDisposab
     public void Dispose()
     {
         _manager.PackageChanged -= OnPackageChanged;
-        foreach (var item in ModelItems)
+        foreach (var item in AllItems) // auch Programme (Hugin) und Daten — bis 0.5.58 nur die Modelle (W17)
         {
             item.DownloadCts?.Cancel();
         }

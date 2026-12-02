@@ -409,7 +409,7 @@ internal sealed class PanoComposer
 
     private SourceImage SourceOf(PanoCamera c) => _sources[c.Source];
 
-    private static double StepBelow(double s)
+    internal static double StepBelow(double s)
     {
         foreach (var step in SizeSteps)
         {
@@ -429,8 +429,10 @@ internal sealed class PanoComposer
     private long PeakBytes(double s, PanoLayout? layout, PanoLayout? full = null)
     {
         var canvas = layout is not null ? (double)layout.W * layout.H : (double)full!.W * full.H * s * s;
-        // Quellen mit der Genauigkeit des Renderns (DNG 16 bit = 6 Byte je Pixel, Stufe 3)
-        var sources = _cams.Sum(c => (double)c.Size.Width * c.Size.Height * (SourceOf(c).RenderBits == 16 ? 6 : 3) * Math.Min(1.0, s * 1.05) * Math.Min(1.0, s * 1.05));
+        // Quellen mit der Genauigkeit der Kette (Stufe 3): rechnet sie 16 bit, werden auch JPEG-Quellen auf 6 Byte je Pixel gestreckt
+        // (bis 0.5.58 zählten sie 3 Byte — gemischte Auswahl ≈ 1 GB zu niedrig geschätzt, Nachtrag 0.5.59 H4)
+        var bytesPerPixel = Sixteen ? 6 : 3;
+        var sources = _cams.Sum(c => (double)c.Size.Width * c.Size.Height * bytesPerPixel * Math.Min(1.0, s * 1.05) * Math.Min(1.0, s * 1.05));
         // 16 bit: das Ergebnis als 16-bit-Bild (6 statt 3 Byte) plus eine 8-bit-Fassung für JPEG
         var output = Sixteen ? canvas * 6 : 0;
         return (long)(1.25 * (sources + canvas * 13.4 + output) + 300e6);

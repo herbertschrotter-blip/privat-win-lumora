@@ -24,13 +24,20 @@ internal static class RawSeries
         }
 
         var neutrals = sources.Select(s => NeutralOf(s.Header)).ToList();
-        double Median(Func<double[], double> f)
+        double Median(IEnumerable<double> values)
         {
-            var v = neutrals.Select(f).OrderBy(x => x).ToArray();
+            var v = values.OrderBy(x => x).ToArray();
             return v[v.Length / 2];
         }
 
-        var neutral = new[] { Median(n => n[0] / n[1]), 1.0, Median(n => n[2] / n[1]) };
+        var neutral = new[] { Median(neutrals.Select(n => n[0] / n[1])), 1.0, Median(neutrals.Select(n => n[2] / n[1])) };
+        // verschiedene Kameramodelle (Drohne und Handy): Neutrale sind nicht vergleichbar — Median des Weißpunkts (xy), je Bild zurückgerechnet
+        double[]? whiteXy = null;
+        if (sources.Select(s => (s.Header.Make ?? string.Empty, s.Header.Model ?? string.Empty)).Distinct().Count() > 1)
+        {
+            var xy = sources.Select((s, i) => DngColor.NeutralToXy(s.Header, neutrals[i])).ToList();
+            whiteXy = [Median(xy.Select(p => p.X)), Median(xy.Select(p => p.Y))];
+        }
 
         // EXIF-Belichtung je Bild relativ zum Median (Zeit · ISO / Blende²)
         var ev = sources.Select(s => s.Header.ExposureTime is { } t && s.Header.FNumber is { } f && f > 0 ? t * (s.Header.Iso ?? 100) / (f * f) : double.NaN).ToArray();
@@ -44,7 +51,7 @@ internal static class RawSeries
         Parallel.For(0, sources.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, WorkerThreads.Count), CancellationToken = ct }, i =>
         {
             var s = sources[i];
-            var local = Sample(s.Header, s.Path, neutral, perSource[i].Factor * Math.Pow(2, s.Header.BaselineExposure), ct);
+            var local = Sample(s.Header, s.Path, NeutralFor(s.Header, neutral, whiteXy), perSource[i].Factor * Math.Pow(2, s.Header.BaselineExposure), ct);
             lock (locker)
             {
                 samples.AddRange(local);
@@ -58,7 +65,19 @@ internal static class RawSeries
             exposure = p50 > 1e-6 ? Math.Clamp(TargetMedian / p50, 0.7, 3) : 1;
         }
 
-        return new RawDevelopSpec { Neutral = neutral, Exposure = exposure, PerSource = perSource };
+        return new RawDevelopSpec { Neutral = neutral, WhiteXy = whiteXy, Exposure = exposure, PerSource = perSource };
+    }
+
+    /// <summary>Neutral für ein Bild: aus dem gemeinsamen Weißpunkt (mehrere Kameramodelle), sonst das gemeinsame Neutral.</summary>
+    internal static double[] NeutralFor(DngHeader h, double[] neutral, double[]? whiteXy)
+    {
+        if (whiteXy is not { Length: 2 })
+        {
+            return neutral;
+        }
+
+        var n = DngColor.NeutralFromXy(h, (whiteXy[0], whiteXy[1]));
+        return n.Length == 3 && n.All(v => v > 0) ? [n[0] / n[1], 1, n[2] / n[1]] : neutral;
     }
 
     /// <summary>Kamera-Neutral der Datei (aus AsShotNeutral bzw. aus dem Weißpunkt xy), Grün = 1.</summary>

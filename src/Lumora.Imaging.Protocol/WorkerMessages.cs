@@ -296,7 +296,13 @@ public sealed record FinishRequest : WorkerMessage
 
     public int JpegQuality { get; init; } = 92;
 
-    public int MaxEdge { get; init; } = WorkerLimits.MaxJpegEdge;
+    /// <summary>
+    /// Grenzen des fertigen Formats (Speichern; 0 = keine): längste Kante (JPEG 65 500, TIFF 65 535 px) und Dateigröße eines TIFF (4 GiB) —
+    /// geprüft am fertigen Zuschnitt, nicht an der Leinwand von Hugin (Nachtrag 0.5.59 S11, H14).
+    /// </summary>
+    public int MaxEdge { get; init; }
+
+    public long MaxFileBytes { get; init; }
 
     public bool ExternalFill { get; init; }
 
@@ -536,6 +542,12 @@ public sealed record RawDevelopSpec
 
     /// <summary>Gemeinsames Kamera-Neutral (R, G, B; Grün = 1).</summary>
     public required double[] Neutral { get; init; }
+
+    /// <summary>
+    /// Gemeinsamer Weißpunkt (x, y) bei DNG verschiedener Kameramodelle (Nachtrag 0.5.59): Kamera-Neutrale sind zwischen Modellen nicht
+    /// vergleichbar — jedes Bild rechnet sein Neutral daraus mit der eigenen Farbmatrix. null = <see cref="Neutral"/> für alle (ein Modell).
+    /// </summary>
+    public double[]? WhiteXy { get; init; }
 
     /// <summary>Gemeinsame Belichtung der Serie (linearer Faktor auf die Entwicklung).</summary>
     public double Exposure { get; init; } = 1;
@@ -941,6 +953,12 @@ public static class WorkerLimits
     /// wählt der Hilfsprozess die größte passende Stufe (BigTIFF liest Windows nicht).
     /// </summary>
     public const long MaxTiffBytes = 4_294_967_295L - 64L * 1024 * 1024;
+
+    /// <summary>
+    /// Größtes Bild, das der Hilfsprozess liest (<c>OPENCV_IO_MAX_IMAGE_PIXELS</c>, OpenCV-Standard 2^30): 2^34 Pixel — ein Hugin-Ergebnis
+    /// ist vor dem Zuschnitt größer als das gespeicherte Panorama und nur durch den Speicher begrenzt (Nachtrag 0.5.59).
+    /// </summary>
+    public const long MaxReadPixels = 1L << 34;
 
     /// <summary>Umgebungsvariable, die <see cref="DebugRequest"/> im Hilfsprozess zulässt (nur Tests).</summary>
     public const string TestHooksVariable = "LUMORA_IMAGING_WORKER_TEST";

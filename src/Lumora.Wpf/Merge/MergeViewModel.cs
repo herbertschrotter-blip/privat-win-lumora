@@ -383,6 +383,7 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
             }
 
             _analysis = analysis;
+            _appliedSource = _source;
             FillSources(analysis);
             UpdateMethods(analysis);
             UpdateWhy();
@@ -706,6 +707,11 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
             Notes.Add(new MergeNoteItem(note.Text, MergeNoteKind.Info));
         }
 
+        foreach (var note in _toolNotes)
+        {
+            Notes.Add(note); // Hinweise zum Werkzeug bleiben stehen (W13, W14)
+        }
+
         UpdateSourceInfo(analysis);
     }
 
@@ -723,8 +729,22 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    /// <summary>OneDrive-Platzhalter (ADR-0078 Punkt 14): herunterladen und fortfahren, ohne diese Fotos, oder abbrechen.</summary>
+    /// <summary>OneDrive-Platzhalter (ADR-0078 Punkt 14) beim Öffnen: herunterladen und fortfahren, ohne diese Fotos, oder abbrechen (schließt).</summary>
     private async Task<bool> AskOnlineOnlyAsync(MergeAnalysis analysis)
+    {
+        var answer = await AskOnlineOnlyChoiceAsync(analysis).ConfigureAwait(true);
+        if (answer is null)
+        {
+            CloseRequested?.Invoke(this, EventArgs.Empty);
+            return false;
+        }
+
+        ApplyOnlineOnlyChoice(analysis, answer.Value);
+        return true;
+    }
+
+    /// <summary>Rückfrage zu Fotos nur in OneDrive: true = herunterladen, false = ohne diese Fotos, null = abgebrochen.</summary>
+    private async Task<bool?> AskOnlineOnlyChoiceAsync(MergeAnalysis analysis)
     {
         var text = analysis.Notes.FirstOrDefault(n => n.Code.StartsWith("online-only", StringComparison.Ordinal))?.Text
                    ?? $"{analysis.OnlineOnlyCount} Fotos liegen nur in OneDrive — zum Zusammenfügen herunterladen?";
@@ -733,29 +753,35 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
             : await _dialogs.ChooseAsync("Fotos nur in OneDrive",
                 text + "\n\nZum Zusammenfügen braucht Lumora die Pixel. Ohne Bestätigung lädt Lumora nichts herunter.",
                 "Herunterladen und fortfahren", "Ohne diese Fotos").ConfigureAwait(true);
-        switch (choice)
+        return choice switch
         {
-            case DialogChoice.Primary:
-                _allowOnlineOnly = true;
-                Notes.Add(new MergeNoteItem(string.Create(De, $"{analysis.OnlineOnlyCount:N0} Fotos werden aus OneDrive geladen ({MergeTexts.Bytes(analysis.OnlineOnlyBytes)})."), MergeNoteKind.Info));
-                return true;
-            case DialogChoice.Secondary:
-                _suppress = true;
-                foreach (var s in Sources.Where(s => s.State == MergeSourceState.OnlineOnly))
-                {
-                    s.IsChecked = false;
-                    s.IsUsable = false;
-                }
+            DialogChoice.Primary => true,
+            DialogChoice.Secondary => false,
+            _ => null,
+        };
+    }
 
-                _suppress = false;
-                UpdateSourceSummary();
-                UpdateMethodsForChecked();
-                Notes.Add(new MergeNoteItem(string.Create(De, $"{analysis.OnlineOnlyCount:N0} Fotos nur in OneDrive bleiben draußen."), MergeNoteKind.Info));
-                return true;
-            default:
-                CloseRequested?.Invoke(this, EventArgs.Empty);
-                return false;
+    /// <summary>Antwort auf die OneDrive-Frage anwenden (Zustimmung gilt nur für diese Analyse).</summary>
+    private void ApplyOnlineOnlyChoice(MergeAnalysis analysis, bool download)
+    {
+        _allowOnlineOnly = download;
+        if (download)
+        {
+            Notes.Add(new MergeNoteItem(string.Create(De, $"{analysis.OnlineOnlyCount:N0} Fotos werden aus OneDrive geladen ({MergeTexts.Bytes(analysis.OnlineOnlyBytes)})."), MergeNoteKind.Info));
+            return;
         }
+
+        _suppress = true;
+        foreach (var s in Sources.Where(s => s.State == MergeSourceState.OnlineOnly))
+        {
+            s.IsChecked = false;
+            s.IsUsable = false;
+        }
+
+        _suppress = false;
+        UpdateSourceSummary();
+        UpdateMethodsForChecked();
+        Notes.Add(new MergeNoteItem(string.Create(De, $"{analysis.OnlineOnlyCount:N0} Fotos nur in OneDrive bleiben draußen."), MergeNoteKind.Info));
     }
 
     // ------------------------------------------------------------------ Vorschau
@@ -874,7 +900,7 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
     private void RefreshRecompute()
     {
         CanRecompute = Phase == MergePhase.Setup && !IsLocked && !IsComputing && Volatile.Read(ref _disposed) == 0
-                       && !_sourceTimer.IsEnabled && _updatingFor != _sessionVersion
+                       && !_sourceTimer.IsEnabled && _updatingFor != _sessionVersion && _changingSource == 0
                        && CheckedIds.Count is >= MergeLimits.MinSources and <= MergeLimits.MaxPanoramaSources
                        && (_userCanceled || _session is null || !_ready || Preview is null || _applied != CurrentOptions);
         RecomputePreviewCommand.NotifyCanExecuteChanged();
@@ -957,6 +983,11 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
         if (_suppress || _session is null || IsLocked || Phase != MergePhase.Setup || Volatile.Read(ref _disposed) != 0)
         {
             return;
+        }
+
+        if (_changingSource > 0)
+        {
+            return; // Quelle wird gewechselt: die neue Sitzung startet mit allen Optionen (W11: sonst richtete die alte mit neuer Quelle neu aus)
         }
 
         _userCanceled = false; // eine Änderung startet neu, auch nach einem Abbruch
@@ -1149,6 +1180,11 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
+        if (!_ready)
+        {
+            return; // neue Sitzung rechnet noch (Quelle/Werkzeug gewechselt): ihre erste Vorschau schätzt neu (W3: sonst leere Größenliste)
+        }
+
         MergeEstimate e;
         try
         {
@@ -1166,7 +1202,7 @@ public sealed partial class MergeViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Text der Schätzung für Format und gewählte Größe (ohne die Größenliste neu zu bauen).</summary>
     private void UpdateEstimateText(MergeEstimate? known = null)
     {
-        if (_session is null || Preview is null)
+        if (_session is null || Preview is null || !_ready)
         {
             return;
         }

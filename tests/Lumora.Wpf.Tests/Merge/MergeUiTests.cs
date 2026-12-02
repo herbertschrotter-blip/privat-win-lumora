@@ -690,6 +690,32 @@ public sealed class MergeUiTests : IDisposable
     }
 
     [Fact]
+    public void Lightbox_kennt_die_Serie_der_Datei_und_Keine_Serie_wirkt_ueber_den_Dienst()
+    {
+        // W20: bis 0.5.58 nur über den Menü-Baukasten mit handgemachtem Host geprüft — hier der Weg über LightboxViewModel und MergeGalleryActions
+        TestUiThread.Run(() =>
+        {
+            var series = new Lumora.Wpf.Tests.Series.FakeSeriesService();
+            series.Series[7] = Lumora.Wpf.Tests.Series.FakeSeriesService.Summary(7);
+            series.Marks[5] = new Lumora.Imaging.Series.SeriesMark(5, 7, Lumora.Domain.Enums.SeriesKind.Panorama, PanoramaProjection.Spherical360, 26, false,
+                Lumora.Domain.Enums.SeriesState.Seen, false, 0.95);
+            var provider = new ServiceCollection().AddSingleton<Lumora.Imaging.Series.ISeriesService>(series).BuildServiceProvider();
+            var actions = new MergeGalleryActions(provider, new FakeStore(), null!, new FakeWindows());
+            using var vm = new LightboxViewModel(new LibVlcHost(NullLogger<LibVlcHost>.Instance), contextFactory: null!, NullLogger<LightboxViewModel>.Instance, merge: actions);
+            vm.Load([Entry(5), Entry(6)], 0);
+            Pump(() => vm.SeriesMark is not null);
+            vm.SeriesMark!.SeriesId.Should().Be(7);
+
+            vm.SetSeriesDismissedAsync(true).GetAwaiter().GetResult();
+            series.Dismissed.Should().Equal(7);
+
+            vm.NextCommand.Execute(null);
+            Pump(() => vm.SeriesMark is null);
+            return 0;
+        }, Timeout);
+    }
+
+    [Fact]
     public void Lightbox_Zeile_und_Abschnitt_auch_bei_einem_schon_vorhandenen_externen_Ergebnis()
     {
         // Nachtrag 0.5.54: „extern“ (von der Serien-Erkennung zugeordnet) trägt das Rezept „{}“ — keine Ausnahme, alle Zeilen da
@@ -855,16 +881,47 @@ public sealed class MergeUiTests : IDisposable
         /// <summary>Genauigkeit der Rechenkette (16 bei DNG).</summary>
         public int Bits { get; set; } = 8;
 
-        public Task<MergeAnalysis> AnalyzeAsync(IReadOnlyList<int> fileIds, MergeSourceChoice source, CancellationToken ct = default)
+        /// <summary>Leseweg je Quelle der Sitzung (W22); null = <see cref="Reports"/>.</summary>
+        public Func<MergeSourceChoice, IReadOnlyList<MergeSourceReport>>? ReportsFor { get; set; }
+
+        /// <summary>Genauigkeit je Quelle der Sitzung (W22); null = <see cref="Bits"/>.</summary>
+        public Func<MergeSourceChoice, int>? BitsFor { get; set; }
+
+        /// <summary>Fotos nur in OneDrive je Wahl (Nachtrag 0.5.59 W2/W4); null = keine.</summary>
+        public Func<MergeSourceChoice, int>? OnlineOnlyFor { get; set; }
+
+        /// <summary>Analyse wartet je Wahl auf Freigabe (überholte Wahl, W7/W11); null = sofort.</summary>
+        public Func<MergeSourceChoice, Task>? AnalyzeGate { get; set; }
+
+        /// <summary>Analyse scheitert für diese Wahl (W7).</summary>
+        public MergeSourceChoice? AnalyzeFailsFor { get; set; }
+
+        public async Task<MergeAnalysis> AnalyzeAsync(IReadOnlyList<int> fileIds, MergeSourceChoice source, CancellationToken ct = default)
         {
             AnalyzedWith.Add(source);
+            if (AnalyzeGate?.Invoke(source) is { } gate)
+            {
+                await gate;
+            }
+
+            if (AnalyzeFailsFor == source)
+            {
+                throw new MergeException("Analyse gescheitert (Test).");
+            }
+
             var sources = SourcesFor?.Invoke(source) ?? Sources;
             var methods = Enum.GetValues<MergeMethod>().Select(m => m == MergeMethod.Panorama
                 ? new MergeMethodInfo(m, MergeTexts.Method(m), true, true, "passt · überlappende Fotos einer Szene")
                 : new MergeMethodInfo(m, MergeTexts.Method(m), false, false, "kommt später")).ToList();
             var notes = Mixed ? new List<MergeNote> { new("mixed-libraries", MergeTexts.BlockedMixedLibraries) } : [.. AnalysisNotes];
-            return Task.FromResult(new MergeAnalysis(sources, Neighbors, Mixed ? null : 1, Mixed, methods, MergeMethod.Panorama, PanoramaProjection.Auto, notes, 0, 0,
-                SummaryFor?.Invoke(source)));
+            var online = OnlineOnlyFor?.Invoke(source) ?? 0;
+            if (online > 0)
+            {
+                notes.Add(new MergeNote("online-only:" + online, $"{online} von {sources.Count} Fotos liegen nur in OneDrive — zum Zusammenfügen herunterladen?"));
+            }
+
+            return new MergeAnalysis(sources, Neighbors, Mixed ? null : 1, Mixed, methods, MergeMethod.Panorama, PanoramaProjection.Auto, notes, online, online * 25_000_000L,
+                SummaryFor?.Invoke(source));
         }
 
         public Task RememberChoicesAsync(MergeSourceChoice? source, MergeOutputFormat? format, MergeSize? size, CancellationToken ct = default)
@@ -1009,10 +1066,12 @@ public sealed class MergeUiTests : IDisposable
             var sizes = sizesFor(format ?? MergeOutputFormat.Jpeg);
             var pick = sizes.FirstOrDefault(s => s.Size == (size ?? MergeSize.Full)) ?? sizes[0];
             return new MergeEstimate(pick.Width, pick.Height, pick.Scale, pick.Reason, pick.PeakBytes, 9_000_000_000, TimeSpan.FromSeconds(40), pick.DiskBytes, sizes,
-                format ?? MergeOutputFormat.Jpeg, size ?? MergeSize.Full, owner.Bits);
+                format ?? MergeOutputFormat.Jpeg, size ?? MergeSize.Full, Bits);
         }
 
-        public IReadOnlyList<MergeSourceReport> SourceReports => owner.Reports;
+        public IReadOnlyList<MergeSourceReport> SourceReports => owner.ReportsFor?.Invoke(Request.Options?.Source ?? MergeSourceChoice.Auto) ?? owner.Reports;
+
+        private int Bits => owner.BitsFor?.Invoke(Request.Options?.Source ?? MergeSourceChoice.Auto) ?? owner.Bits;
 
         public async Task<MergeSaveResult> SaveAsync(MergeSaveOptions? options = null, CancellationToken ct = default)
         {
@@ -1030,7 +1089,7 @@ public sealed class MergeUiTests : IDisposable
 
             var tiff = options?.Format == MergeOutputFormat.Tiff16;
             return new MergeSaveResult(true, 77, 5, Path.Combine(root, tiff ? "IMG_0001_panorama.tif" : "IMG_0001_panorama.jpg"), 2000, 800, 1, [], null,
-                options?.Format ?? MergeOutputFormat.Jpeg, owner.Bits, Request.Tool, Request.Tool == MergeTool.Hugin ? owner.Hugin.Version : null);
+                options?.Format ?? MergeOutputFormat.Jpeg, Bits, Request.Tool, Request.Tool == MergeTool.Hugin ? owner.Hugin.Version : null);
         }
 
         public void ReleaseSave() => _release.TrySetResult();
@@ -1059,7 +1118,7 @@ public sealed class MergeUiTests : IDisposable
                 : new MergeQuality(false, [MergeTexts.Problem("tilted")], 3, 0.1, 0.3, Request.FileIds.Count, Request.FileIds.Count);
             var projection = options.Projection == PanoramaProjection.Auto ? PanoramaProjection.Cylindrical : options.Projection;
             Current = new MergePreview(path, 100, 50, 2000, 800, projection, PanoramaProjection.Cylindrical, options.SphereForm ?? MergeSphereForm.Band, quality, owner.PreviewNotes, owner.Dropped, TimeSpan.FromSeconds(1.5), frame,
-                owner.Bits);
+                Bits);
             return Current;
         }
     }
@@ -1094,7 +1153,7 @@ public sealed class MergeUiTests : IDisposable
         public string? ShowInExplorer(string path) => "gesperrt";
     }
 
-    private sealed class FakeStore : IMergedPhotoStore
+    internal sealed class FakeStore : IMergedPhotoStore
     {
         public Dictionary<int, MergedPhotoMark> Marks { get; } = [];
 
@@ -1118,7 +1177,7 @@ public sealed class MergeUiTests : IDisposable
     }
 
     /// <summary>Drei-Knopf-Dialog mit vorgegebener Antwort; merkt sich die Knöpfe.</summary>
-    private sealed class ChoosingDialogs : IDialogService
+    internal sealed class ChoosingDialogs : IDialogService
     {
         public DialogChoice Answer { get; set; }
 
@@ -1139,15 +1198,15 @@ public sealed class MergeUiTests : IDisposable
         public string? PickFolder(string title) => null;
     }
 
-    private sealed class FakeWindows : IMergeWindowService
+    internal sealed class FakeWindows : IMergeWindowService
     {
         public bool IsSaving => false;
 
         public MergeWindow? Current => null;
 
-        public void Show(MergeStart start, Window? owner = null)
-        {
-        }
+        public List<MergeStart> Shown { get; } = [];
+
+        public void Show(MergeStart start, Window? owner = null) => Shown.Add(start);
     }
 
     internal sealed class BindingErrors : TraceListener

@@ -233,6 +233,118 @@ public sealed class MergeDngServiceTests : IAsyncLifetime
         session.SourceReports.Select(r => r.FileId).Should().Equal(dngs);
     }
 
+    [Fact]
+    public async Task Quelle_Automatisch_zaehlt_nur_nutzbare_Fotos_und_nimmt_bei_DNG_nur_in_OneDrive_das_lokale_JPEG()
+    {
+        var (dngs, jpegs) = await SeedAsync("Paare2", dng: true, jpeg: true, seed: 11);
+        var dir = Path.Combine(_fx.LibraryRoot, "Paare2");
+        var service = Service();
+
+        // S7: ein weiteres Foto, das fehlt (nur im Katalog), ändert „alle haben ein DNG“ nicht — bis 0.5.58 kippte Automatisch auf JPEG
+        using (var view = new SyntheticScene(seed: 11).Render(90, 0, 700, 800, 600))
+        {
+            Cv2.ImEncode(".jpg", view, out var bytes);
+            File.WriteAllBytes(Path.Combine(dir, "v05.jpg"), bytes);
+        }
+
+        await _fx.CreateScanService().ScanAsync(_libraryId, Lumora.Services.Scanning.ScanMode.Incremental, null, CancellationToken.None);
+        int extra;
+        await using (var ctx = _fx.CreateContext())
+        {
+            extra = await ctx.Files.Where(f => f.Name == "v05.jpg").Select(f => f.Id).SingleAsync();
+        }
+
+        File.Delete(Path.Combine(dir, "v05.jpg"));
+        var auto = await service.AnalyzeAsync([.. jpegs, extra], MergeSourceChoice.Auto);
+        auto.Source!.Resolved.Should().Be(MergeSourceChoice.Raw, "das fehlende Foto zählt nicht mit");
+        auto.Source.Photos.Should().Be(5);
+
+        // S1: ein DNG nur in OneDrive (Platzhalter), das JPEG daneben lokal → Automatisch nimmt die JPEG, nichts muss geladen werden
+        var online = Path.Combine(dir, "v01.dng");
+        File.SetAttributes(online, FileAttributes.Offline);
+        try
+        {
+            var a = await service.AnalyzeAsync(jpegs, MergeSourceChoice.Auto);
+            a.Source!.Resolved.Should().Be(MergeSourceChoice.Jpeg);
+            a.Source.Reason.Code.Should().Be("source:auto-jpeg-online");
+            a.OnlineOnlyCount.Should().Be(0, "kein Download nötig");
+            a.Sources.Should().OnlyContain(s => s.Decode == MergeSourceDecode.Standard);
+
+            // RAW ausdrücklich gewählt: das Fenster fragt (1 Foto nur in OneDrive); ohne Zustimmung (Sitzung, Stapel) nimmt das Foto sein JPEG
+            var asked = await service.AnalyzeAsync(jpegs, MergeSourceChoice.Raw);
+            asked.OnlineOnlyCount.Should().Be(1);
+            var withoutDownload = await service.AnalyzeAsync(jpegs, MergeSourceChoice.Raw, rawOnlineAllowed: false, CancellationToken.None);
+            withoutDownload.OnlineOnlyCount.Should().Be(0);
+            withoutDownload.Sources.Should().HaveCount(5);
+            withoutDownload.Sources.Single(s => s.JpegFileId == jpegs[1]).FileId.Should().Be(jpegs[1], "lokales JPEG statt ausgelassen");
+        }
+        finally
+        {
+            File.SetAttributes(online, FileAttributes.Normal);
+        }
+
+        // S1: ein fehlendes DNG ist nicht lesbar — das Foto kommt aus seinem JPEG, auch bei „RAW“
+        File.Delete(Path.Combine(dir, "v03.dng"));
+        var missing = await service.AnalyzeAsync(jpegs, MergeSourceChoice.Raw);
+        missing.Sources.Should().HaveCount(5);
+        missing.Sources.Single(s => s.JpegFileId == jpegs[3]).FileId.Should().Be(jpegs[3]);
+        (await service.AnalyzeAsync(jpegs, MergeSourceChoice.Auto)).Source!.Resolved.Should().Be(MergeSourceChoice.Jpeg);
+    }
+
+    [Fact]
+    public async Task RAW_und_TIFF_desselben_Stamms_sind_ein_Foto()
+    {
+        // S6: RAW + HEIC/HEIF/TIFF/PNG wurden zwei Fotos (jede Aufnahme doppelt); jetzt ist jede lesbare Nicht-RAW-Fassung die Begleitfassung
+        var (dngs, _) = await SeedAsync("RawTiff", dng: true, jpeg: false, seed: 13);
+        var dir = Path.Combine(_fx.LibraryRoot, "RawTiff");
+        for (var i = 0; i < 5; i++)
+        {
+            using var view = new SyntheticScene(seed: 13).Render(-60 + 30 * i, 0, 700, 800, 600);
+            Cv2.ImEncode(".tif", view, out var bytes);
+            File.WriteAllBytes(Path.Combine(dir, $"v{i:00}.tif"), bytes);
+        }
+
+        await _fx.CreateScanService().ScanAsync(_libraryId, Lumora.Services.Scanning.ScanMode.Incremental, null, CancellationToken.None);
+        List<int> tiffs;
+        await using (var ctx = _fx.CreateContext())
+        {
+            tiffs = await ctx.Files.Where(f => f.Extension == ".tif" && f.Name.StartsWith("v0")).OrderBy(f => f.Name).Select(f => f.Id).ToListAsync();
+        }
+
+        tiffs.Should().HaveCount(5);
+        var service = Service();
+        var both = await service.AnalyzeAsync([.. dngs, .. tiffs], MergeSourceChoice.Auto);
+        both.Sources.Should().HaveCount(5, "DNG und TIFF desselben Stamms sind ein Foto");
+        var asJpeg = await service.AnalyzeAsync(dngs, MergeSourceChoice.Jpeg);
+        asJpeg.Sources.Select(s => s.FileId).Should().BeEquivalentTo(tiffs, "die Begleitfassung kommt aus dem Katalog");
+    }
+
+    [Fact]
+    public async Task Ein_DNG_gehoert_nur_zu_einem_Foto_auch_wenn_JPEG_und_TIFF_desselben_Stamms_gewaehlt_sind()
+    {
+        // Review 0.5.59: seit S6 sind auch TIFF/HEIC Begleitfassungen — JPEG und TIFF desselben Stamms gewählt bekamen beide dasselbe DNG
+        var (dngs, jpegs) = await SeedAsync("RawJpgTif", dng: true, jpeg: true, seed: 17);
+        var dir = Path.Combine(_fx.LibraryRoot, "RawJpgTif");
+        for (var i = 0; i < 5; i++)
+        {
+            using var view = new SyntheticScene(seed: 17).Render(-60 + 30 * i, 0, 700, 800, 600);
+            Cv2.ImEncode(".tif", view, out var bytes);
+            File.WriteAllBytes(Path.Combine(dir, $"v{i:00}.tif"), bytes);
+        }
+
+        await _fx.CreateScanService().ScanAsync(_libraryId, Lumora.Services.Scanning.ScanMode.Incremental, null, CancellationToken.None);
+        List<int> tiffs;
+        await using (var ctx = _fx.CreateContext())
+        {
+            tiffs = await ctx.Files.Where(f => f.Extension == ".tif" && f.FolderId == ctx.Files.First(x => x.Id == jpegs[0]).FolderId).Select(f => f.Id).ToListAsync();
+        }
+
+        tiffs.Should().HaveCount(5);
+        var analysis = await Service().AnalyzeAsync([.. jpegs, .. tiffs], MergeSourceChoice.Raw);
+        analysis.Sources.Select(s => s.FileId).Should().OnlyHaveUniqueItems();
+        analysis.Sources.Count(s => dngs.Contains(s.FileId)).Should().Be(5, "jedes DNG genau einmal");
+    }
+
     private async Task<int> SeriesAsync(List<int> ids)
     {
         await using var ctx = _fx.CreateContext();

@@ -165,14 +165,14 @@ public sealed class HuginProcessRunner(string binDirectory, string? runtimeDirec
         Process process;
         try
         {
-            process = Process.Start(info) ?? throw new HuginToolException(run.Tool, $"Hugin-Werkzeug „{run.Tool}“ ließ sich nicht starten.");
+            process = HuginProcessJob.StartWithoutErrorReports(info) ?? throw new HuginToolException(run.Tool, $"Hugin-Werkzeug „{run.Tool}“ ließ sich nicht starten.");
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             throw new HuginToolException(run.Tool, $"Hugin-Werkzeug „{run.Tool}“ ließ sich nicht starten.", inner: ex);
         }
 
-        // Windows-Auftrag: Ende des Aufrufs bzw. Abbrechen beendet alle Prozesse darin; ein Absturz ohne Fehlerbericht außerhalb
+        // Windows-Auftrag: Ende des Aufrufs bzw. Abbrechen beendet alle Prozesse darin (Fehlerberichte verhindert schon die geerbte Fehlerbehandlung)
         using var job = HuginProcessJob.TryCreate();
         job?.Add(process);
         using (process)

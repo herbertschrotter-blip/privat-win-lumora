@@ -328,6 +328,12 @@ internal static class BlocksGain
     }
 
     /// <summary>
+    /// Ab hier (hellster Kanal, sRGB-kodiert) läuft eine abdunkelnde Blockverstärkung weich gegen 1 aus — Weiß bleibt Weiß (Nachtrag 0.5.59,
+    /// <see cref="Photometric.WhiteShare"/>).
+    /// </summary>
+    internal const double WhiteKnee = 0.95;
+
+    /// <summary>
     /// Verstärkungskarte bilinear auf Bildgröße (wie <c>resize</c> mit INTER_LINEAR) und anwenden (wie BlocksCompensator::apply), 1 oder 3
     /// Kanäle, 8 oder 16 bit. Zeilenweise gerechnet (Stufe 3): bis 0.5.55 entstand die Karte erst in voller Teilgröße als Gleitkomma-Bild
     /// (12 Byte je Pixel, mehr als das Bild selbst) — bei drei Teilen gleichzeitig bis ≈ 0,7 GB nur dafür.
@@ -370,9 +376,10 @@ internal static class BlocksGain
                 var row = (ushort*)(d + y * st);
                 for (var x = 0; x < w; x++)
                 {
+                    var share = Photometric.WhiteShare(Math.Max(row[x * 3], Math.Max(row[x * 3 + 1], row[x * 3 + 2])) / 65535.0, WhiteKnee);
                     for (var c = 0; c < 3; c++)
                     {
-                        var v = (int)(row[x * 3 + c] * gains[x * gc + (gc == 3 ? c : 0)] + 0.5f);
+                        var v = (int)(Photometric.KeepWhite(row[x * 3 + c], gains[x * gc + (gc == 3 ? c : 0)], share) + 0.5);
                         row[x * 3 + c] = (ushort)(v > 65535 ? 65535 : v);
                     }
                 }
@@ -382,9 +389,10 @@ internal static class BlocksGain
                 var row = d + y * st;
                 for (var x = 0; x < w; x++)
                 {
+                    var share = Photometric.WhiteShare(Math.Max(row[x * 3], Math.Max(row[x * 3 + 1], row[x * 3 + 2])) / 255.0, WhiteKnee);
                     for (var c = 0; c < 3; c++)
                     {
-                        var v = (int)(row[x * 3 + c] * gains[x * gc + (gc == 3 ? c : 0)] + 0.5f);
+                        var v = (int)(Photometric.KeepWhite(row[x * 3 + c], gains[x * gc + (gc == 3 ? c : 0)], share) + 0.5);
                         row[x * 3 + c] = (byte)(v > 255 ? 255 : v);
                     }
                 }

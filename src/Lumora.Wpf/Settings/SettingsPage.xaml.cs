@@ -60,6 +60,14 @@ public partial class SettingsPage : UserControl
         EnhanceView.DataContext = enhance; // Reiter „Verbessern“ (ADR-0071); ohne Dienst leer
         MergeView.DataContext = merge; // Reiter „Zusammenfügen“ (ADR-0078); ohne Dienst leer
         Loaded += (_, _) => _ = merge?.RefreshAsync();
+        // zurück aus Modelle & Daten (Hugin bzw. Raw-Bilderweiterung geladen): Zustand neu prüfen, sobald der Reiter wieder sichtbar ist (W5)
+        MergeView.IsVisibleChanged += (_, e) =>
+        {
+            if (e.NewValue is true && merge is { IsLoaded: true })
+            {
+                _ = merge.RefreshPackagesAsync();
+            }
+        };
         ConnectedAppsView.DataContext = connectedApps; // Reiter „Verbundene Apps“ (ADR-0073); ohne Dienst leer
         // Speicher & Wartung › Fehlende Dateien (ADR-0065); ohne Dienst ausgeblendet
         StorageView.MissingFilesCard.DataContext = missingFiles;

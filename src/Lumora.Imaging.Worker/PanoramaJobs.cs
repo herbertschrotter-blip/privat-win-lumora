@@ -197,12 +197,15 @@ internal sealed partial class PanoramaJobs : IDisposable
             }
 
             var tiff = request.Format == WireOutputFormat.Tiff16;
-            var maxEdge = tiff ? Math.Max(request.MaxEdge, WorkerLimits.MaxTiffEdge) : request.MaxEdge;
+            // Grenze der Kante: die angefragte, höchstens die des Formats (bis 0.5.58 Math.Max — eine kleinere Anfrage wirkte bei TIFF nicht; H14)
+            var formatEdge = tiff ? WorkerLimits.MaxTiffEdge : WorkerLimits.MaxJpegEdge;
+            var maxEdge = request.MaxEdge > 0 ? Math.Min(request.MaxEdge, formatEdge) : formatEdge;
             outcome = PanoComposer.Compose(sources, alignment, request.Settings, fullQuality: true, ownsSources: true, request.MaxBytes, maxEdge, progress, ct,
                 maxFileBytes: tiff ? WorkerLimits.MaxTiffBytes : 0, keepFillMask: request.ExternalFill);
-            if (request.ExternalFill && outcome.FillMask is { } mask && Cv2.CountNonZero(mask) > 0)
+            if (request.ExternalFill && outcome.Check.Passed && outcome.FillMask is { } mask && Cv2.CountNonZero(mask) > 0)
             {
-                // Ausschnitte der Lücken für LaMa in Lumora; das Bild wartet im Speicher auf FillRequest
+                // Ausschnitte der Lücken für LaMa in Lumora; das Bild wartet im Speicher auf FillRequest — nur, wenn das Ergebnis die
+                // Prüfung besteht (sonst speichert Lumora nicht, der Modell-Lauf wäre umsonst; H10)
                 var patches = GapFiller.Export(outcome.Image, mask, outcome.Equirect, request.OutputPath + ".fill");
                 if (patches.Count > 0)
                 {

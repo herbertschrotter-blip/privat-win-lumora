@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using CommunityToolkit.Mvvm.Messaging;
 using Lumora.Services.ModelPackages;
 
 namespace Lumora.Tests.ModelPackages;
@@ -194,6 +195,104 @@ public sealed class HuginPackageTests : IDisposable
 
         var page = () => downloader.DownloadAsync(server.Uri("/seite"), target + "2", PackageBytes.Length, null, CancellationToken.None);
         (await page.Should().ThrowAsync<ModelPackageException>()).Which.Message.Should().Contain("Webseite");
+    }
+
+    [Fact]
+    public async Task Vorhandenes_fremdes_Paket_das_sich_nicht_ersetzen_laesst_wird_nie_entpackt()
+    {
+        // S3: gleiche Größe, falscher Inhalt, schreibgeschützt — bis 0.5.58 schluckte das Löschen den Fehler und msiexec /a lief auf dem
+        // ungeprüften Paket
+        var extractor = new FakeExtractor();
+        var source = Source(new FakeDownloader(PackageBytes), extractor);
+        Directory.CreateDirectory(source.Folder);
+        var foreign = (byte[])PackageBytes.Clone();
+        foreign[20] ^= 0x33;
+        var msi = Path.Combine(source.Folder, HuginPackage.MsiName);
+        File.WriteAllBytes(msi, foreign);
+        File.SetAttributes(msi, FileAttributes.ReadOnly);
+        try
+        {
+            var manager = new ModelPackageManager([source], new NoMetadata());
+            var act = () => manager.InstallAsync(manager.DescribeDownload(HuginPackage.Id).Confirm());
+            (await act.Should().ThrowAsync<ModelPackageException>()).Which.Message.Should().Contain("Prüfsumme");
+            extractor.Calls.Should().BeEmpty("nie ein ungeprüftes Paket entpacken");
+        }
+        finally
+        {
+            File.SetAttributes(msi, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
+    public async Task Bereit_erst_mit_positivem_Pruef_Vermerk()
+    {
+        // S3: scheiterte die Prüfung nach dem Entpacken, galt das Paket als „geladen, nicht geprüft“ und Hugin als bereit
+        var source = Source(new FakeDownloader(PackageBytes), new FakeExtractor());
+        var manager = new ModelPackageManager([source], new NoMetadata());
+        await manager.InstallAsync(manager.DescribeDownload(HuginPackage.Id).Confirm());
+        source.ComputeReadiness().State.Should().Be(ModelPackageState.Installed);
+
+        File.Delete(source.ManifestPath);
+        var unverified = source.ComputeReadiness();
+        unverified.State.Should().Be(ModelPackageState.Broken);
+        unverified.Detail.Should().Contain("geprüft");
+
+        (await manager.VerifyAsync(HuginPackage.Id)).Ok.Should().BeTrue();
+        source.ComputeReadiness().State.Should().Be(ModelPackageState.Installed, "nach erfolgreicher Prüfung wieder bereit");
+    }
+
+    [Fact]
+    public async Task Laden_meldet_sich_erst_nach_der_Pruefung_als_bereit()
+    {
+        // Review 0.5.59: die Meldung nach dem Entpacken kam vor dem Prüf-Vermerk („nicht geprüft“), danach keine mehr — das Fenster
+        // „Zusammenfügen“ stellte auf die eigene Kette um und sah Hugin bis zum nächsten Öffnen als nicht bereit
+        var messenger = new StrongReferenceMessenger();
+        var states = new List<ModelPackageState>();
+        messenger.Register<object, ModelPackageChangedMessage>(new object(), (_, m) => states.Add(m.State));
+        var source = new HuginPackageSource(new ModelStorage(Path.Combine(_root, "models")), new FakeDownloader(PackageBytes), new FakeExtractor(),
+            messenger: messenger, definition: TestDefinition());
+        var manager = new ModelPackageManager([source], new NoMetadata());
+
+        await manager.InstallAsync(manager.DescribeDownload(HuginPackage.Id).Confirm());
+
+        states.Should().NotBeEmpty().And.NotContain(ModelPackageState.Broken);
+        states[^1].Should().Be(ModelPackageState.Installed);
+    }
+
+    [Fact]
+    public async Task Entfernen_waehrend_ein_Werkzeug_laeuft_loescht_nichts_halb()
+    {
+        // S12: ein laufendes Werkzeug hält seine Datei offen — Entfernen benennt den Ordner zuerst um; geht das nicht, bleibt alles, wie es war
+        var source = Source(new FakeDownloader(PackageBytes), new FakeExtractor());
+        var manager = new ModelPackageManager([source], new NoMetadata());
+        await manager.InstallAsync(manager.DescribeDownload(HuginPackage.Id).Confirm());
+        var nona = Path.Combine(source.ToolDirectory!, "nona.exe");
+        using (new FileStream(nona, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var act = () => manager.RemoveAsync(HuginPackage.Id);
+            (await act.Should().ThrowAsync<ModelPackageException>()).Which.Message.Should().Contain("in Benutzung");
+            HuginPackage.RequiredTools.Should().OnlyContain(t => File.Exists(Path.Combine(source.ToolDirectory!, t + ".exe")), "kein halb gelöschter Ordner");
+        }
+
+        await manager.RemoveAsync(HuginPackage.Id);
+        Directory.Exists(source.Folder).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Ein_gesperrter_Rest_eines_frueheren_Entfernens_sperrt_kein_weiteres()
+    {
+        // Review 0.5.59: ein nicht löschbarer Ordner „.remove“ (Virenscanner) ließ jedes weitere Entfernen mit „in Benutzung“ scheitern
+        var source = Source(new FakeDownloader(PackageBytes), new FakeExtractor());
+        var manager = new ModelPackageManager([source], new NoMetadata());
+        await manager.InstallAsync(manager.DescribeDownload(HuginPackage.Id).Confirm());
+        var rest = Directory.CreateDirectory(Path.Combine(source.Folder, HuginPackage.ExtractFolder + ".remove")).FullName;
+        var locked = Path.Combine(rest, "gesperrt.dll");
+        File.WriteAllText(locked, "x");
+        using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await manager.InstallAsync(manager.DescribeDownload(HuginPackage.Id).Confirm()); // neu entpacken räumt den alten Ordner beiseite
+            source.ComputeReadiness().State.Should().Be(ModelPackageState.Installed);
+        }
     }
 
     private sealed class FakeDownloader(byte[] bytes) : IModelDownloader

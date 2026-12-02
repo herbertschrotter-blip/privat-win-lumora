@@ -114,7 +114,7 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
     }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(FormatJpeg), nameof(FormatTiff))]
+    [NotifyPropertyChangedFor(nameof(FormatJpeg), nameof(FormatTiff), nameof(FileNameExample))]
     private MergeOutputFormat _format = MergeOutputFormat.Jpeg;
 
     public bool FormatJpeg
@@ -252,7 +252,8 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
     }
 
     /// <summary>Beispiel „IMG_0001_panorama.jpg“ bzw. mit Unterordner.</summary>
-    public string FileNameExample => (UseSubfolder ? MergeNaming.CleanFolderName(SubfolderName) + "\\" : string.Empty) + "IMG_0001" + MergeNaming.CleanSuffix(PanoramaSuffix) + ".jpg";
+    public string FileNameExample => (UseSubfolder ? MergeNaming.CleanFolderName(SubfolderName) + "\\" : string.Empty) + "IMG_0001" + MergeNaming.CleanSuffix(PanoramaSuffix)
+                                     + (Format == MergeOutputFormat.Tiff16 ? ".tif" : ".jpg"); // Endung nach der Vorauswahl (W16)
 
     /// <summary>Freier Arbeitsspeicher und Budget (Anzeige „Größe und Speichergrenze“).</summary>
     [ObservableProperty] private string _memoryText = string.Empty;
@@ -307,6 +308,9 @@ public sealed partial class MergeSettingsViewModel : ObservableObject, IDisposab
             await Series.RefreshAsync().ConfigureAwait(true); // Serien erkennen (Teil B 0.5.53)
         }
     }
+
+    /// <summary>Nur Hugin und Rechen-Prozess (samt Raw-Bilderweiterung) neu prüfen — ohne die Einstellungen neu zu laden (W5).</summary>
+    public Task RefreshPackagesAsync() => Task.WhenAll(CheckToolAsync(), CheckHuginAsync());
 
     private async Task CheckToolAsync()
     {

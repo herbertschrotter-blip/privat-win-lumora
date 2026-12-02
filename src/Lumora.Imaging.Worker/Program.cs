@@ -180,6 +180,12 @@ internal static class Program
             {
                 Send(stdout, new ErrorMessage { Id = message.Id, Code = WorkerErrorCode.OpenCv, Detail = ex.Status + " " + ex.FuncName });
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Meldungen von Datei-Zugriffen nennen den Pfad (in der versteckten Bibliothek ein Ort im Container) — nur der Typ geht
+                // hinaus und damit ins Protokoll von Lumora (Nachtrag 0.5.59 H11; InvalidDataException mit eigenen Sätzen bleibt)
+                Send(stdout, new ErrorMessage { Id = message.Id, Code = WorkerErrorCode.Unknown, Detail = FileErrorDetail(ex) });
+            }
             catch (Exception ex)
             {
                 Send(stdout, new ErrorMessage { Id = message.Id, Code = WorkerErrorCode.Unknown, Detail = ex.GetType().Name + ": " + ex.Message });
@@ -189,6 +195,26 @@ internal static class Program
                 current.End();
             }
         }
+    }
+
+    /// <summary>
+    /// Datei-Fehler ohne Pfad (H11): Typ und — wo bekannt — der Grund in eigenen Worten (voller Datenträger, kein Zugriff, Datei in Benutzung),
+    /// sonst der Fehlercode von Windows (Review 0.5.59: nur der Typ verschwieg etwa einen vollen Datenträger beim Speichern).
+    /// </summary>
+    internal static string FileErrorDetail(Exception ex)
+    {
+        var win32 = (ex.HResult & 0xFFFF0000) == 0x80070000 ? ex.HResult & 0xFFFF : -1;
+        var reason = win32 switch
+        {
+            0x70 or 0x27 => "Datenträger voll",
+            0x05 => "kein Zugriff",
+            0x20 or 0x21 => "Datei in Benutzung",
+            0x02 or 0x03 => "nicht gefunden",
+            _ => null,
+        };
+        return reason is not null ? $"{ex.GetType().Name} ({reason})"
+            : ex is UnauthorizedAccessException ? $"{ex.GetType().Name} (kein Zugriff)"
+            : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{ex.GetType().Name} (0x{ex.HResult:X8})");
     }
 
     /// <summary>Aus einem Sammelfehler der wichtigste: Speicher vor Abbruch vor unlesbarer Quelle vor dem ersten.</summary>

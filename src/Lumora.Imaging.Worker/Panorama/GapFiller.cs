@@ -664,14 +664,17 @@ internal static class GapFiller
 
     /// <summary>
     /// Kacheln mit Kosinus-Fenster überlagern (Summe der Gewichte normiert), dann weich in die Lücken — je Kachel-Fläche gerechnet (die
-    /// Nachbarn, die sie überlappen, zählen mit), damit nie eine Gleitkomma-Kopie über die ganze Breite entsteht.
+    /// Nachbarn, die sie überlappen, zählen mit), damit nie eine Gleitkomma-Kopie über die ganze Breite entsteht. Jeder Pixel wird nur
+    /// einmal eingesetzt (von der ersten Kachel, die ihn deckt), der Abstand zum Lückenrand über den Kachelrand hinaus gemessen — bis
+    /// 0.5.58 überblendete jede überlappende Kachel denselben Randpixel erneut (Anteil 1 − (1 − a)^k), Stufen entlang des Lückenrands.
     /// </summary>
     private static unsafe void ImportTiles(Mat image, Mat holes, List<(GapPatch Patch, Mat Filled)> tiles, int feather)
     {
         var scale = Depth.Max(image);
-        foreach (var (patch, _) in tiles)
+        var bounds = new Rect(0, 0, image.Width, image.Height);
+        for (var index = 0; index < tiles.Count; index++)
         {
-            var region = patch.Tile;
+            var region = tiles[index].Patch.Tile;
             using var acc = new Mat(region.Height, region.Width, MatType.CV_32FC3, Scalar.All(0));
             using var wsum = new Mat(region.Height, region.Width, MatType.CV_32FC1, Scalar.All(0));
             foreach (var (other, filled) in tiles)
@@ -728,8 +731,26 @@ internal static class GapFiller
             using var result = new Mat();
             mean.ConvertTo(result, image.Type(), scale);
             using var target = new Mat(image, region);
-            using var mask = new Mat(holes, region);
-            using var dist = Distance(mask);
+            using var mask = new Mat(holes, region).Clone();
+            for (var earlier = 0; earlier < index; earlier++)
+            {
+                var done = tiles[earlier].Patch.Tile & region;
+                if (done.Width > 0 && done.Height > 0)
+                {
+                    using var skip = new Mat(mask, new Rect(done.X - region.X, done.Y - region.Y, done.Width, done.Height));
+                    skip.SetTo(Scalar.All(0));
+                }
+            }
+
+            if (Cv2.CountNonZero(mask) == 0)
+            {
+                continue;
+            }
+
+            var wide = new Rect(region.X - feather - 1, region.Y - feather - 1, region.Width + 2 * feather + 2, region.Height + 2 * feather + 2) & bounds;
+            using var wideMask = new Mat(holes, wide);
+            using var wideDist = Distance(wideMask);
+            using var dist = new Mat(wideDist, new Rect(region.X - wide.X, region.Y - wide.Y, region.Width, region.Height));
             Blend(target, result, mask, dist, feather, Depth.Is16(image));
         }
     }

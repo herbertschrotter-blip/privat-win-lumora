@@ -168,6 +168,9 @@ public sealed class HuginBuildingBlocksTests : IDisposable
             HuginPaths.IsAnsiSafe(safe).Should().BeTrue();
             Directory.Exists(safe).Should().BeTrue();
         }
+
+        // ohne kurzen Namen (ein Ordner, den es nicht gibt, hat keinen): gar nicht — dieser Weg wird immer geprüft (S13)
+        HuginPaths.ToolSafe(Path.Combine(_dir, "fehlt 😀")).Should().BeNull();
     }
 
     // ------------------------------------------------------------------ Prozess-Läufer mit Ersatz-Programm
@@ -239,6 +242,11 @@ public sealed class HuginBuildingBlocksTests : IDisposable
             await Task.Delay(50);
         }
 
+        // der Kindprozess muss wirklich laufen (S13: sonst bestand der Test auch ohne ihn) und im Auftrag des Werkzeugs stecken
+        var pings = Process.GetProcessesByName("PING");
+        pings.Length.Should().BeGreaterThan(pingsBefore, "ping wurde gestartet");
+        pings.Any(p => InJob(p)).Should().BeTrue("der Kindprozess erbt den Windows-Auftrag");
+
         var clock = Stopwatch.StartNew();
         cts.Cancel();
         await FluentActions.Awaiting(() => run).Should().ThrowAsync<OperationCanceledException>();
@@ -251,6 +259,62 @@ public sealed class HuginBuildingBlocksTests : IDisposable
 
         Process.GetProcessesByName("PING").Length.Should().BeLessThanOrEqualTo(pingsBefore, "der Kindprozess endet mit");
     }
+
+    private static bool InJob(Process p)
+    {
+        try
+        {
+            return IsProcessInJob(p.Handle, 0, out var inJob) && inJob;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool IsProcessInJob(nint process, nint job, out bool result);
+
+    [System.Runtime.InteropServices.DllImport("ntdll.dll")]
+    private static extern int NtQueryInformationProcess(nint process, int infoClass, out uint info, int length, out int returned);
+
+    [Fact]
+    public async Task Werkzeug_erbt_die_Fehlerbehandlung_ohne_Windows_Fehlerbericht()
+    {
+        // S8: der Auftrag allein verhindert bei abort/__fastfail keinen Bericht (gemessen: Bericht unter ProgramData\…\WER und Speicherabzug in
+        // %LOCALAPPDATA%\CrashDumps) — jedes Werkzeug startet deshalb mit SEM_NOGPFAULTERRORBOX; Lumora selbst behält seine Fehlerbehandlung
+        var runner = Runner();
+        var work = Work("fehler");
+        var own = GetErrorMode();
+        var run = runner.RunAsync(new HuginRun("cpfind", ["/c", "ping -n 6 127.0.0.1 > nul"], work, TimeSpan.FromMinutes(1)), new HuginJobControl(1, false), CancellationToken.None);
+        var bin = Path.Combine(_dir, "bin", "cpfind.exe");
+        Process? tool = null;
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (tool is null && DateTime.UtcNow < until)
+        {
+            tool = Process.GetProcessesByName("cpfind").FirstOrDefault(p =>
+            {
+                try
+                {
+                    return string.Equals(p.MainModule?.FileName, bin, StringComparison.OrdinalIgnoreCase);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    return false;
+                }
+            });
+            await Task.Delay(30);
+        }
+
+        tool.Should().NotBeNull("das Werkzeug läuft");
+        NtQueryInformationProcess(tool!.Handle, 12 /* ProcessDefaultHardErrorMode */, out var mode, sizeof(uint), out _).Should().Be(0);
+        (mode & 0x0002).Should().Be(0x0002u, "SEM_NOGPFAULTERRORBOX geerbt: kein Fehlerbericht, kein Speicherabzug");
+        GetErrorMode().Should().Be(own, "Lumora selbst ändert seine Fehlerbehandlung nicht dauerhaft");
+        await run;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern uint GetErrorMode();
 
     [Fact]
     public void Nebenbei_bekommt_der_laufende_Prozess_niedrige_Prioritaet_und_im_Vordergrund_wieder_normale()

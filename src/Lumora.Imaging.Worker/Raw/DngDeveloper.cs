@@ -43,7 +43,7 @@ internal static class DngDeveloper
 
         var (cropW, cropH) = h.CroppedSize;
         var half = maxEdge > 0 && maxEdge * 2 <= Math.Max(cropW, cropH);
-        var neutral = Normalize3(spec.Neutral);
+        var neutral = Normalize3(RawSeries.NeutralFor(h, spec.Neutral, spec.WhiteXy));
         var mul = new[] { 1 / neutral[0], 1 / neutral[1], 1 / neutral[2] };
         var head = Math.Max(4.0, 1.2 * mul.Max());
         var conversion = DngColor.ForNeutral(h, neutral);
@@ -284,8 +284,6 @@ internal static class DngDeveloper
         var black = h.BlackLevel;
         var dh = h.BlackLevelDeltaH;
         var dv = h.BlackLevelDeltaV;
-        var top = h.ActiveArea.Length == 4 ? h.ActiveArea[0] : 0;
-        var left = h.ActiveArea.Length == 4 ? h.ActiveArea[1] : 0;
         var p0 = (ushort*)cfa.Data;
         var step = cfa.Step() / 2;
         var outScale = 65535.0 / head;
@@ -303,11 +301,11 @@ internal static class DngDeveloper
                 {
                     foreach (var g in list2)
                     {
-                        // Liste 2 adressiert das Rohbild (mit Rand außerhalb der aktiven Fläche)
-                        int ry = y + top, rx = x + left;
-                        if (g.Covers(ry, rx))
+                        // Liste 2 wirkt auf das Stufe-2-Bild: die aktive Fläche mit Ursprung 0/0 (DNG-SDK, Android-DngCreator) — nicht auf
+                        // das Rohbild mit Rand (bis 0.5.58: um die aktive Fläche verschoben, bei ungeradem Versatz kippte die Bayer-Stelle)
+                        if (g.Covers(y, x))
                         {
-                            v *= g.Gain(g.Axis(ry, h.RawHeight, true), g.Axis(rx, h.RawWidth, false), 0);
+                            v *= g.Gain(g.Axis(y, hh, true), g.Axis(x, w, false), 0);
                         }
                     }
                 }
@@ -401,8 +399,8 @@ internal static class DngDeveloper
     // ------------------------------------------------------------------ Farbe und Tonwert
 
     /// <summary>
-    /// Je Pixel (in place, 16 bit): Lichter-Rekonstruktion, GainMap der Liste 3, Kamera → ProPhoto, Kameraprofil, Belichtung, LookTable,
-    /// sRGB linear (außerhalb des Farbraums zur Leuchtdichte hin entsättigt), Schulter, sRGB-Gamma, sanftes S.
+    /// Je Pixel (in place, 16 bit): Lichter-Rekonstruktion, GainMap der Liste 3, Lichter nach Weiß, Kamera → ProPhoto, Kameraprofil,
+    /// Belichtung, LookTable, sRGB linear (außerhalb des Farbraums zur Leuchtdichte hin entsättigt), Schulter, sRGB-Gamma, sanftes S.
     /// </summary>
     private static unsafe void Render(Mat bgr, double head, double[] mul, Mat3 toProPhoto, List<DngGainMap> gains, int stageW, int stageH, double scale,
         RatioMap ratios, DngHueSatMap? hueSat, DngHueSatMap? look, double exposure, bool tone)
@@ -414,12 +412,15 @@ internal static class DngDeveloper
         double clipR = mul[0], clipG = mul[1], clipB = mul[2];
         var m = toProPhoto;
         var s = DngColor.ProPhotoToSrgb;
-        var gain = gains.FirstOrDefault(g => g.Plane == 0 && g.Planes >= 3) ?? gains.FirstOrDefault();
-        var gx = gain is null ? null : Enumerable.Range(0, w).Select(x => gain.Axis((int)((x + 0.5) / scale - 0.5), stageW, false)).ToArray();
+        // Jede GainMap auf ihre Ebenen [Plane, Plane + Planes) und ihre Fläche (Stufe-3-Koordinaten, Zeilen-/Spaltenabstand)
+        var maps = gains.Where(g => g.Plane < 3).ToArray();
+        var cols = Enumerable.Range(0, w).Select(x => (int)((x + 0.5) / scale - 0.5)).ToArray();
+        var gxs = maps.Select(g => cols.Select(c => g.Axis(c, stageW, false)).ToArray()).ToArray();
         Parallel.For(0, h, new ParallelOptions { MaxDegreeOfParallelism = WorkerThreads.Count }, y =>
         {
             var row = p0 + y * step;
-            var gy = gain?.Axis((int)((y + 0.5) / scale - 0.5), stageH, true) ?? default;
+            var stageY = (int)((y + 0.5) / scale - 0.5);
+            var gys = maps.Select(g => g.Axis(stageY, stageH, true)).ToArray();
             for (var x = 0; x < w; x++)
             {
                 var px = row + x * 3;
@@ -427,39 +428,31 @@ internal static class DngDeveloper
                 double tr = Ramp(cr / clipR), tg = Ramp(cg / clipG), tb = Ramp(cb / clipB);
                 if (tr + tg + tb > 0)
                 {
-                    // Farbverhältnisse aus der ungesättigten Umgebung (weiche Übergänge, Spike 20): kein Cyan- bzw. Magentastich
-                    ratios.Sample(x, y, out var rGb, out var rGr, out var rBr);
-                    rGb = Math.Max(rGb, 1e-3);
-                    rGr = Math.Max(rGr, 1e-3);
-                    rBr = Math.Max(rBr, 1e-3);
-                    var eg = (1 - tb) * cb * rGb + tb * cr * rGr;
-                    var eb = (1 - tr) * cr * rBr + tr * cg / rGb;
-                    var er = (1 - tg) * cg / rGr + tg * cb / rBr;
-                    double ng = cg + tg * Math.Max(0, eg - cg), nb = cb + tb * Math.Max(0, eb - cb), nr = cr + tr * Math.Max(0, er - cr);
-                    // Erst wenn alle drei Kanäle sättigen, zu Neutral ziehen (Sonne). Der Zug schon bei zwei Kanälen (Spike 20: 0,8)
-                    // machte im Gegenlicht aus dem knapp gesättigten Himmel je Bild weiße Ellipsen (Nachtrag 0.5.56)
-                    var neutral = Math.Min(tr, Math.Min(tg, tb));
-                    if (neutral > 0)
+                    Reconstruct(ref cr, ref cg, ref cb, tr, tg, tb, ratios, x, y);
+                }
+
+                for (var i = 0; i < maps.Length; i++)
+                {
+                    var g = maps[i];
+                    if (!g.Covers(stageY, cols[x]))
                     {
-                        var mm = Math.Max(nr, Math.Max(ng, nb));
-                        nr += (mm - nr) * neutral;
-                        ng += (mm - ng) * neutral;
-                        nb += (mm - nb) * neutral;
+                        continue;
                     }
 
-                    cr = nr;
-                    cg = ng;
-                    cb = nb;
+                    var hx = gxs[i][x];
+                    for (var plane = g.Plane; plane < Math.Min(3, g.Plane + g.Planes); plane++)
+                    {
+                        var k = g.Gain(gys[i], hx, plane - g.Plane);
+                        switch (plane)
+                        {
+                            case 0: cr *= k; break;
+                            case 1: cg *= k; break;
+                            default: cb *= k; break;
+                        }
+                    }
                 }
 
-                if (gain is not null)
-                {
-                    var hx = gx![x];
-                    cr *= gain.Gain(gy, hx, 0);
-                    cg *= gain.Gain(gy, hx, 1);
-                    cb *= gain.Gain(gy, hx, 2);
-                }
-
+                ToWhite(ref cr, ref cg, ref cb, Math.Min(tr, Math.Min(tg, tb)), clipR, clipG, clipB);
                 var (pr, pg, pb) = m.Apply(cr, cg, cb);
                 float fr = (float)Math.Max(0, pr), fg = (float)Math.Max(0, pg), fb = (float)Math.Max(0, pb);
                 if (hueSat is not null)
@@ -507,6 +500,94 @@ internal static class DngDeveloper
                 px[0] = Encode(lb, tone);
             }
         });
+    }
+
+    /// <summary>
+    /// Lichter-Rekonstruktion eines Pixels mit (fast) gesättigten Kanälen (Werte nach Weißabgleich, <paramref name="tr"/>…: Anteil der
+    /// Sättigung 0…1; Nachtrag 0.5.59 — lila Säume, Magenta-Ring um die Sonne):
+    /// <list type="number">
+    /// <item>Jeder gesättigte Kanal wird aus <b>beiden</b> anderen geschätzt (Farbverhältnisse der hellen, ungesättigten Umgebung,
+    /// gewichtetes geometrisches Mittel nach deren Ungesättigtheit) und nur angehoben. Bisher schätzte Grün nur aus Blau, solange Blau
+    /// ungesättigt war — im weißlichen Dunst über dem Horizont und im Schein um die Sonne ist Rot im Verhältnis höher als im blauen
+    /// Himmel der Umgebung, das geschätzte Grün fiel zu niedrig aus.</item>
+    /// <item>Ein gesättigter Kanal ist nie der schwächste: er liegt mindestens beim kleineren der beiden anderen (sein wahrer Wert ist
+    /// mindestens die Sättigung; ein Grün unter Rot und Blau ist eine Folge der Kappung, nicht des Motivs).</item>
+    /// <item>Gesättigtes Grün nie magentastichiger als die Umgebung: Grün mindestens beim geometrischen Mittel von Rot und Blau mal dem
+    /// Verhältnis der Umgebung (höchstens 1 — nie grünstichig). Sonst blieben, wo Grün und Blau sättigen, beide auf ihrer Kappung
+    /// stehen (ihr Verhältnis ist dann ein Zufall der Weißabgleich-Faktoren) und mit dem echten Rot entstand Lila — so im Dunst über dem
+    /// Horizont, wo das Verhältnis der Umgebung von Bergen und Dunst stammt.</item>
+    /// </list>
+    /// Ungesättigte Pixel ändert das nicht.
+    /// </summary>
+    internal static void Reconstruct(ref double cr, ref double cg, ref double cb, double tr, double tg, double tb, RatioMap ratios, int x, int y)
+    {
+        ratios.Sample(x, y, out var rGb, out var rGr, out var rBr);
+        rGb = Math.Max(rGb, 1e-3);
+        rGr = Math.Max(rGr, 1e-3);
+        rBr = Math.Max(rBr, 1e-3);
+        var eg = Estimate(cb * rGb, 1 - tb, cr * rGr, 1 - tr);
+        var eb = Estimate(cr * rBr, 1 - tr, cg / rGb, 1 - tg);
+        var er = Estimate(cg / rGr, 1 - tg, cb / rBr, 1 - tb);
+        double ng = cg + tg * Math.Max(0, eg - cg), nb = cb + tb * Math.Max(0, eb - cb), nr = cr + tr * Math.Max(0, er - cr);
+        ng += tg * Math.Max(0, Math.Min(nr, nb) - ng);
+        ng += tg * Math.Max(0, Math.Sqrt(nr * nb) * Math.Min(1, rGr / Math.Sqrt(rBr)) - ng);
+        nb += tb * Math.Max(0, Math.Min(nr, ng) - nb);
+        nr += tr * Math.Max(0, Math.Min(ng, nb) - nr);
+        cr = nr;
+        cg = ng;
+        cb = nb;
+    }
+
+    /// <summary>
+    /// Lichter weich nach Weiß (Nachtrag 0.5.59 — Sonne als harte Scheibe ohne Schein): Je weiter ein Kanal über seiner Sättigung liegt
+    /// (nach der Vignettierungs-Korrektur gemessen, also unabhängig von der Lage im Bild — sonst entstünden je Bild Ellipsen), desto
+    /// unsicherer ist die Farbe der Rekonstruktion; sie wird zum hellsten Kanal hin gezogen (<see cref="WhiteSpan"/>), wo alle drei
+    /// Kanäle sättigen ganz. Vorher blieb der Schein um die Sonne im Farbton des Himmels (die Schulter erhält den Farbton) und sprang erst
+    /// am Rand der ganz gesättigten Scheibe nach Weiß. Pixel unter der Sättigung (Vignettierung herausgerechnet) bleiben, wie sie sind.
+    /// </summary>
+    internal static void ToWhite(ref double cr, ref double cg, ref double cb, double full, double clipR, double clipG, double clipB)
+    {
+        var over = Math.Max(cr / clipR, Math.Max(cg / clipG, cb / clipB)) - 1;
+        var white = Math.Max(full, Smooth(over / WhiteSpan));
+        if (white <= 0)
+        {
+            return;
+        }
+
+        var mm = Math.Max(cr, Math.Max(cg, cb));
+        cr += (mm - cr) * white;
+        cg += (mm - cg) * white;
+        cb += (mm - cb) * white;
+    }
+
+    /// <summary>
+    /// Überschuss über der Sättigung (Anteil), ab dem die Lichter ganz weiß sind: 2 = beim Dreifachen der Sättigung (gut 1,5 Blenden).
+    /// Mit 1 (eine Blende) wurde der Schein im Gegenlicht zu einem weißen Fleck mit sichtbarer Kante zum Himmel (Kugel-15).
+    /// </summary>
+    internal const double WhiteSpan = 2.0;
+
+    /// <summary>
+    /// Schätzung eines gesättigten Kanals aus zwei anderen: gewichtetes geometrisches Mittel nach Ungesättigtheit; sind beide selbst
+    /// gesättigt, die größere (beide sind nur Untergrenzen) — stetig dazwischen.
+    /// </summary>
+    private static double Estimate(double a, double wa, double b, double wb)
+    {
+        var low = Math.Max(a, b);
+        var w = wa + wb;
+        if (w <= 1e-6)
+        {
+            return low;
+        }
+
+        var geo = Math.Exp((wa * Math.Log(Math.Max(a, 1e-6)) + wb * Math.Log(Math.Max(b, 1e-6))) / w);
+        var s = Math.Min(1, w);
+        return s * geo + (1 - s) * low;
+    }
+
+    private static double Smooth(double t)
+    {
+        t = Math.Clamp(t, 0, 1);
+        return t * t * (3 - 2 * t);
     }
 
     private static double Ramp(double q)
@@ -626,42 +707,61 @@ internal static class DngDeveloper
     {
         const int strip = 512, pad = 8;
         int rows = img.Rows, cols = img.Cols, n = cols * 3;
-        for (var y0 = 0; y0 < rows; y0 += strip)
+        // Die oberen Randzeilen eines Streifens gehören zum vorigen, der dann schon geschärft ist: sie kommen aus seiner ungeschärften
+        // Kopie (bis 0.5.58 aus dem geschärften Bild — feine Streifen alle 512 Zeilen an Kanten)
+        Mat? carry = null;
+        try
         {
-            int a = Math.Max(0, y0 - pad), b = Math.Min(rows, y0 + strip + pad);
-            using var src = new Mat(img, new Rect(0, a, cols, b - a)).Clone();
-            using var blur = new Mat();
-            Cv2.GaussianBlur(src, blur, new Size(0, 0), sigma);
-            var count = Math.Min(strip, rows - y0);
-            var off = y0 - a;
-            var srcRows = b - a;
-            var sp = (byte*)src.Data;
-            var bp = (byte*)blur.Data;
-            var dp = (byte*)img.Data;
-            long ss = src.Step(), bs = blur.Step(), ds = img.Step();
-            Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = WorkerThreads.Count }, y =>
+            for (var y0 = 0; y0 < rows; y0 += strip)
             {
-                var yy = y + off;
-                var s = (ushort*)(sp + yy * ss);
-                var bl = (ushort*)(bp + yy * bs);
-                var d = (ushort*)(dp + (y0 + y) * ds);
-                var su = (ushort*)(sp + Math.Max(0, yy - 1) * ss);
-                var sd = (ushort*)(sp + Math.Min(srcRows - 1, yy + 1) * ss);
-                for (var i = 0; i < n; i++)
+                int a = Math.Max(0, y0 - pad), b = Math.Min(rows, y0 + strip + pad);
+                using var src = new Mat(img, new Rect(0, a, cols, b - a)).Clone();
+                var count = Math.Min(strip, rows - y0);
+                var off = y0 - a;
+                if (carry is not null && off > 0)
                 {
-                    var diff = s[i] - bl[i];
-                    if (Math.Abs(diff) <= threshold)
-                    {
-                        continue;
-                    }
-
-                    var v = (int)(s[i] + amount * diff + (diff > 0 ? 0.5 : -0.5));
-                    int il = i >= 3 ? i - 3 : i, ir = i + 3 < n ? i + 3 : i;
-                    var lo = Math.Min(Math.Min(Math.Min(s[il], s[i]), s[ir]), Math.Min(Math.Min(su[il], su[i]), Math.Min(su[ir], Math.Min(Math.Min(sd[il], sd[i]), sd[ir]))));
-                    var hi = Math.Max(Math.Max(Math.Max(s[il], s[i]), s[ir]), Math.Max(Math.Max(su[il], su[i]), Math.Max(su[ir], Math.Max(Math.Max(sd[il], sd[i]), sd[ir]))));
-                    d[i] = (ushort)Math.Clamp(v, lo, hi);
+                    using var head = new Mat(src, new Rect(0, 0, cols, off));
+                    carry.CopyTo(head);
                 }
-            });
+
+                carry?.Dispose();
+                var keep = Math.Min(pad, count);
+                carry = new Mat(src, new Rect(0, off + count - keep, cols, keep)).Clone();
+                using var blur = new Mat();
+                Cv2.GaussianBlur(src, blur, new Size(0, 0), sigma);
+                var srcRows = b - a;
+                var sp = (byte*)src.Data;
+                var bp = (byte*)blur.Data;
+                var dp = (byte*)img.Data;
+                long ss = src.Step(), bs = blur.Step(), ds = img.Step();
+                Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = WorkerThreads.Count }, y =>
+                {
+                    var yy = y + off;
+                    var s = (ushort*)(sp + yy * ss);
+                    var bl = (ushort*)(bp + yy * bs);
+                    var d = (ushort*)(dp + (y0 + y) * ds);
+                    var su = (ushort*)(sp + Math.Max(0, yy - 1) * ss);
+                    var sd = (ushort*)(sp + Math.Min(srcRows - 1, yy + 1) * ss);
+                    for (var i = 0; i < n; i++)
+                    {
+                        var diff = s[i] - bl[i];
+                        if (Math.Abs(diff) <= threshold)
+                        {
+                            continue;
+                        }
+
+                        var v = (int)(s[i] + amount * diff + (diff > 0 ? 0.5 : -0.5));
+                        int il = i >= 3 ? i - 3 : i, ir = i + 3 < n ? i + 3 : i;
+                        var lo = Math.Min(Math.Min(Math.Min(s[il], s[i]), s[ir]), Math.Min(Math.Min(su[il], su[i]), Math.Min(su[ir], Math.Min(Math.Min(sd[il], sd[i]), sd[ir]))));
+                        var hi = Math.Max(Math.Max(Math.Max(s[il], s[i]), s[ir]), Math.Max(Math.Max(su[il], su[i]), Math.Max(su[ir], Math.Max(Math.Max(sd[il], sd[i]), sd[ir]))));
+                        d[i] = (ushort)Math.Clamp(v, lo, hi);
+                    }
+                });
+            }
+        }
+        finally
+        {
+            carry?.Dispose();
         }
     }
 }

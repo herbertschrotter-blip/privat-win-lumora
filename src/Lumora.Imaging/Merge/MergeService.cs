@@ -30,7 +30,9 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
     /// <summary>Zeit-Nachbarn: gleicher Ordner, gleiche Kamera, ± 2 min (ADR-0078 Punkt 7).</summary>
     public static readonly TimeSpan NeighborWindow = TimeSpan.FromMinutes(2);
 
-    private static readonly string[] JpegSiblings = [".jpg", ".jpeg", ".JPG", ".JPEG", ".Jpg"];
+    /// <summary>Endungen der Begleitfassung eines RAW in Reihenfolge des Vorzugs (JPEG zuerst), je klein, groß und mit großem Anfang (S6).</summary>
+    private static readonly string[] CompanionSiblingNames = [.. new[] { ".jpg", ".jpeg", ".jpe", ".heic", ".heif", ".tif", ".tiff", ".png" }
+        .SelectMany(e => new[] { e, e.ToUpperInvariant(), "." + char.ToUpperInvariant(e[1]) + e[2..] }).Distinct()];
 
     private readonly ILibraryContextFactory _factory;
     private readonly IImagingWorkerHost _host;
@@ -51,6 +53,15 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
     private readonly HashSet<MergePreviewSession> _sessions = [];
     private readonly TaskCompletionSource _disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private MergeAvailability? _availability;
+    private DateTime _availabilityAtUtc;
+
+    /// <summary>
+    /// Wie lange eine Prüfung ohne Raw-Bilderweiterung (bzw. mit gescheiterter Abfrage) gilt (Nachtrag 0.5.59 S4): bis 0.5.58 blieb „fehlt“ bis
+    /// zum Neustart, auch wenn die Erweiterung inzwischen aus dem Store kam.
+    /// </summary>
+    internal static TimeSpan RawCodecRecheck { get; set; } = TimeSpan.FromSeconds(30);
+
+    private bool IsFresh(MergeAvailability a) => !a.Available || a.RawCodec == true || DateTime.UtcNow - _availabilityAtUtc < RawCodecRecheck;
     private int _tempCleaned;
     private int _disposing;
 
@@ -153,7 +164,7 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
     /// </summary>
     public async Task<MergeAvailability> GetAvailabilityAsync(CancellationToken ct = default)
     {
-        if (_availability is { } known)
+        if (_availability is { } known && IsFresh(known))
         {
             return known;
         }
@@ -161,7 +172,7 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
         await _availabilityLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_availability is { } again)
+            if (_availability is { } again && IsFresh(again))
             {
                 return again;
             }
@@ -188,6 +199,7 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
                     _logger.LogDebug("Zusammenfügen: Fähigkeiten nicht abgefragt ({Failure})", ex.Failure);
                 }
 
+                _availabilityAtUtc = DateTime.UtcNow;
                 return _availability = new MergeAvailability(true, null, probe.OpenCvVersion, RawCodec: codec, RawCodecVersion: codecVersion);
             }
             catch (ImagingWorkerException ex) when (ex.Failure == ImagingFailure.NotFound)
@@ -370,7 +382,12 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
     /// <summary>Wie ein RAW gelesen würde (Vorhersage für die Analyse; der Hilfsprozess entscheidet endgültig).</summary>
     internal sealed record RawProbe(MergeSourceDecode Decode, string? Reason, bool Readable);
 
-    public async Task<MergeAnalysis> AnalyzeAsync(IReadOnlyList<int> fileIds, MergeSourceChoice choice, CancellationToken ct = default)
+    public Task<MergeAnalysis> AnalyzeAsync(IReadOnlyList<int> fileIds, MergeSourceChoice choice, CancellationToken ct = default)
+        => AnalyzeAsync(fileIds, choice, rawOnlineAllowed: true, ct);
+
+    /// <param name="rawOnlineAllowed">false (Sitzung bzw. Stapel ohne Download-Zustimmung): ein RAW nur in OneDrive mit lokalem JPEG daneben
+    /// wird über das JPEG gelesen statt ausgelassen (Nachtrag 0.5.59 S1).</param>
+    internal async Task<MergeAnalysis> AnalyzeAsync(IReadOnlyList<int> fileIds, MergeSourceChoice choice, bool rawOnlineAllowed, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(fileIds);
         var ids = fileIds.Distinct().ToList();
@@ -389,7 +406,7 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
         foreach (var row in rows)
         {
             var raw = IsRaw(row.Extension);
-            var jpeg = IsJpeg(row.Extension);
+            var jpeg = IsCompanion(row.Extension); // JPEG, HEIC/HEIF, TIFF, PNG desselben Stamms (S6: bis 0.5.58 nur JPEG)
             var key = (row.FolderId, Path.GetFileNameWithoutExtension(row.Name).ToUpperInvariant());
             if ((raw || jpeg) && byKey.TryGetValue(key, out var existing) && (raw ? existing.Raw is null : existing.Jpeg is null))
             {
@@ -415,15 +432,16 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
 
         // fehlende Geschwister aus dem Katalog: JPEG zu RAW und RAW zu JPEG
         var chosen = new HashSet<int>(rows.Select(r => r.Id));
-        var jpegSiblings = await SiblingsAsync(photos.Where(p => p.Raw is not null && p.Jpeg is null).Select(p => p.Raw!).ToList(), JpegSiblings, ct).ConfigureAwait(false);
-        var rawSiblings = await SiblingsAsync(photos.Where(p => p.Jpeg is not null && p.Raw is null && IsJpeg(p.Jpeg.Extension)).Select(p => p.Jpeg!).ToList(), RawSiblingNames, ct).ConfigureAwait(false);
+        var jpegSiblings = await SiblingsAsync(photos.Where(p => p.Raw is not null && p.Jpeg is null).Select(p => p.Raw!).ToList(), CompanionSiblingNames, ct).ConfigureAwait(false);
+        var rawSiblings = await SiblingsAsync(photos.Where(p => p.Jpeg is not null && p.Raw is null && IsCompanion(p.Jpeg.Extension)).Select(p => p.Jpeg!).ToList(), RawSiblingNames, ct).ConfigureAwait(false);
+        // jedes Geschwister nur einem Foto (Review 0.5.59: JPEG und HEIC desselben Stamms gewählt — beide bekamen dasselbe DNG)
         foreach (var photo in photos)
         {
-            if (photo.Jpeg is null && jpegSiblings.TryGetValue(photo.Raw!.Id, out var j) && !chosen.Contains(j.Id))
+            if (photo.Jpeg is null && jpegSiblings.TryGetValue(photo.Raw!.Id, out var j) && chosen.Add(j.Id))
             {
                 photo.Jpeg = j;
             }
-            else if (photo.Raw is null && photo.Jpeg is { } jp && rawSiblings.TryGetValue(jp.Id, out var r) && !chosen.Contains(r.Id))
+            else if (photo.Raw is null && photo.Jpeg is { } jp && rawSiblings.TryGetValue(jp.Id, out var r) && chosen.Add(r.Id))
             {
                 photo.Raw = r;
             }
@@ -435,11 +453,16 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
             photo.RawInfo = ProbeRaw(photo.Raw!, codec);
         }
 
-        // Quelle: Automatisch = RAW, wenn für ALLE Fotos ein unterstütztes DNG da ist (eigene 16-bit-Entwicklung), sonst JPEG
-        var withRaw = photos.Count(p => p.RawInfo is { Readable: true });
-        var withDng = photos.Count(p => p.RawInfo is { Decode: MergeSourceDecode.Dng16, Readable: true });
-        var withJpeg = photos.Count(p => p.Jpeg is not null);
-        var allDng = photos.Count > 0 && withDng == photos.Count;
+        // Quelle: Automatisch = RAW, wenn für ALLE nutzbaren Fotos ein unterstütztes DNG da ist (eigene 16-bit-Entwicklung), sonst JPEG.
+        // Nur nutzbare Fotos zählen (S7: ein Video oder ein fehlendes Foto machte aus 26 DNG-Paaren „JPEG“); hat ein Foto ein JPEG
+        // daneben, zählt sein DNG nur, wenn es lokal liegt (S1: ein DNG nur in OneDrive galt als lesbar — Automatisch wählte RAW, und
+        // ohne Download fiel die Serie aus, die vor Stufe 3 aus den JPEG lief)
+        var candidates = photos.Where(IsCandidate).ToList();
+        var withRaw = candidates.Count(p => p.RawInfo is { Readable: true });
+        var withDng = candidates.Count(p => p.RawInfo is { Decode: MergeSourceDecode.Dng16, Readable: true });
+        var withJpeg = candidates.Count(p => p.Jpeg is not null);
+        var dngNotLocal = candidates.Count(p => p.Jpeg is not null && p.RawInfo is { Decode: MergeSourceDecode.Dng16, Readable: true } && StateOf(p.Raw!) != MergeSourceState.Usable);
+        var allDng = candidates.Count > 0 && withDng == candidates.Count && dngNotLocal == 0;
         var resolved = choice switch
         {
             MergeSourceChoice.Jpeg => MergeSourceChoice.Jpeg,
@@ -451,7 +474,8 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
         int rawReplaced = 0, rawExcluded = 0, rawDng = 0, rawCodec = 0;
         foreach (var photo in photos)
         {
-            var useRaw = photo.Raw is not null && (photo.Jpeg is null || (resolved == MergeSourceChoice.Raw && photo.RawInfo is { Readable: true }));
+            var useRaw = photo.Raw is not null && (photo.Jpeg is null || (resolved == MergeSourceChoice.Raw && photo.RawInfo is { Readable: true }
+                && (rawOnlineAllowed || StateOf(photo.Raw) != MergeSourceState.OnlineOnly || StateOf(photo.Jpeg) != MergeSourceState.Usable)));
             if (useRaw)
             {
                 if (photo.RawInfo is { Readable: true } info)
@@ -573,12 +597,12 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
         var methods = Enum.GetValues<MergeMethod>().Select(m => m == MergeMethod.Panorama
             ? new MergeMethodInfo(m, MergeTexts.Method(m), true, suits, suits ? "passt · " + reasonText : "eher nicht · " + reasonText)
             : new MergeMethodInfo(m, MergeTexts.Method(m), false, false, "kommt später")).ToList();
-        var summary = new MergeSourceSummary(choice, resolved, photos.Count, withRaw, withDng, withJpeg, SourceReason(choice, resolved, photos.Count, withRaw, withDng, withJpeg));
+        var summary = new MergeSourceSummary(choice, resolved, candidates.Count, withRaw, withDng, withJpeg, SourceReason(choice, resolved, candidates.Count, withRaw, withDng, withJpeg, dngNotLocal));
         return new MergeAnalysis(sources, neighbors, mixed ? null : libraries.FirstOrDefault(), mixed, methods, MergeMethod.Panorama, PanoramaProjection.Auto, notes, onlineOnly, onlineBytes, summary);
     }
 
     /// <summary>Satz zur Quelle für die Oberfläche (Code „source:…“).</summary>
-    internal static MergeNote SourceReason(MergeSourceChoice choice, MergeSourceChoice resolved, int photos, int withRaw, int withDng, int withJpeg)
+    internal static MergeNote SourceReason(MergeSourceChoice choice, MergeSourceChoice resolved, int photos, int withRaw, int withDng, int withJpeg, int dngNotLocal = 0)
     {
         var de = CultureInfo.GetCultureInfo("de-DE");
         if (withRaw == 0)
@@ -596,6 +620,8 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
         return (choice, resolved) switch
         {
             (MergeSourceChoice.Auto, MergeSourceChoice.Raw) => new MergeNote("source:auto-raw", string.Create(de, $"Automatisch: RAW — alle {photos:N0} Fotos haben ein unterstütztes DNG (16 bit).")),
+            (MergeSourceChoice.Auto, _) when dngNotLocal > 0 && withDng == photos => new MergeNote("source:auto-jpeg-online", string.Create(de,
+                $"Automatisch: JPEG — {dngNotLocal:N0} DNG liegen nur in OneDrive bzw. sind nicht erreichbar; die JPEG daneben brauchen keinen Download. „RAW“ wählen, um die DNG zu laden.")),
             (MergeSourceChoice.Auto, _) => new MergeNote("source:auto-jpeg", string.Create(de, $"Automatisch: JPEG — nur {withDng:N0} von {photos:N0} Fotos haben ein unterstütztes DNG; gemischt würden Farbe und Genauigkeit springen.")),
             (MergeSourceChoice.Raw, _) => new MergeNote("source:raw", string.Create(de, $"RAW gewählt: {withRaw:N0} von {photos:N0} Fotos als RAW, die übrigen als JPEG.")),
             _ => new MergeNote("source:jpeg", "JPEG gewählt: die JPEG-Fassungen werden verwendet."),
@@ -622,8 +648,11 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
 
         if (isDng)
         {
-            // nur in OneDrive bzw. offline: Kopf nicht lesbar ohne Download — DNG gilt bis dahin als selbst entwickelbar
-            return new RawProbe(MergeSourceDecode.Dng16, null, true);
+            // nur in OneDrive bzw. offline: Kopf nicht lesbar ohne Download — DNG gilt bis dahin als selbst entwickelbar; fehlt die Datei,
+            // ist es nicht lesbar (S1)
+            return StateOf(raw) == MergeSourceState.Missing
+                ? new RawProbe(MergeSourceDecode.Dng16, "missing", false)
+                : new RawProbe(MergeSourceDecode.Dng16, null, true);
         }
 
         return new RawProbe(MergeSourceDecode.RawCodec8, "raw-format", codec != false);
@@ -632,6 +661,13 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
     internal static bool IsRaw(string extension) => MergeLimits.RawExtensions.Contains(extension);
 
     internal static bool IsJpeg(string extension) => extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) || extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Begleitfassung eines RAW (gleicher Ordner, gleicher Namensstamm): JPEG, HEIC/HEIF, TIFF, PNG — jedes lesbare Nicht-RAW (S6).</summary>
+    internal static bool IsCompanion(string extension) => !IsRaw(extension) && MergeLimits.ReadableExtensions.Contains(extension);
+
+    /// <summary>Foto zählt für die Wahl der Quelle: eine seiner Fassungen ist lesbar oder nur in OneDrive (kein Video, Archiv, fehlend …).</summary>
+    private static bool IsCandidate(Photo photo)
+        => new[] { photo.Raw, photo.Jpeg }.Any(r => r is not null && StateOf(r) is MergeSourceState.Usable or MergeSourceState.OnlineOnly);
 
     internal static MergeSourceState StateOf(SourceRow row)
     {
@@ -699,11 +735,13 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
         {
             var stem = Path.GetFileNameWithoutExtension(row.Name);
             var names = extensions.Select(e => stem + e).ToList();
-            var sibling = await ctx.Files.AsNoTracking()
+            var found = await ctx.Files.AsNoTracking()
                 .Where(f => f.FolderId == row.FolderId && f.Id != row.Id && names.Contains(f.Name) && f.MediaType == MediaType.Image && !f.Missing)
                 .OrderBy(f => f.Id)
                 .Select(f => new SourceRow(f.Id, f.LibraryId, f.FolderId, row.FolderPath, f.Name, f.Extension, f.MediaType, f.Missing, f.Size, f.Width, f.Height, f.CapturedAt, f.ModifiedAtUtc, f.CameraModel))
-                .FirstOrDefaultAsync(ct).ConfigureAwait(false);
+                .ToListAsync(ct).ConfigureAwait(false);
+            // Vorzug nach der Reihenfolge der Endungen (JPEG vor HEIC vor TIFF …)
+            var sibling = found.OrderBy(f => Array.FindIndex(extensions, e => string.Equals(stem + e, f.Name, StringComparison.Ordinal))).FirstOrDefault();
             if (sibling is not null)
             {
                 result[row.Id] = sibling;
@@ -758,9 +796,17 @@ public sealed class MergeService : IMergeService, IAsyncDisposable, IDisposable
 
             foreach (var dir in Directory.EnumerateDirectories(_host.WorkRoot))
             {
-                if (Directory.GetLastWriteTimeUtc(dir) < DateTime.UtcNow.AddDays(-1))
+                try
                 {
-                    Directory.Delete(dir, recursive: true);
+                    if (Directory.GetLastWriteTimeUtc(dir) < DateTime.UtcNow.AddDays(-1))
+                    {
+                        Directory.Delete(dir, recursive: true);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // ein gesperrter Ordner hält die übrigen nicht auf (bis 0.5.58 endete die Runde beim ersten; S9)
+                    _logger.LogDebug(ex, "Zusammenfügen: alter Zwischenstand nicht entfernt");
                 }
             }
         }

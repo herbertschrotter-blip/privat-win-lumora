@@ -120,6 +120,8 @@ public sealed class HuginPanoramaStitcher(IImagingWorkerHost host, IHuginRuntime
         public async ValueTask DisposeAsync()
         {
             await pipeline.Worker.DisposeAsync().ConfigureAwait(false);
+            // ein abgebrochenes Werkzeug endet erst mit seinem Prozessbaum: vorher gelöscht, blieb der Arbeitsordner gesperrt liegen (S9)
+            await pipeline.WaitIdleAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             pipeline.DeleteWorkDirectory();
         }
     }
@@ -158,21 +160,82 @@ internal sealed class HuginPipeline(ImagingWorkerProcess worker, IHuginProcessRu
 
     // ------------------------------------------------------------------ Ausrichten
 
+    /// <summary>
+    /// Ausrichten. Ohne Gimbal-Winkel bis zu <see cref="AlignRetries"/>-mal neu, solange der Restfehler die Prüfung nicht besteht (Nachtrag
+    /// 0.5.59 T): <c>cpfind</c> wählt die Kontrollpunkte mit Zufall (gemessen: 107–114 Punkte bei denselben Quellen, auch mit einem Kern), und
+    /// ohne Startlage landet die Optimierung dann gelegentlich in einer gekippten Kette (Restfehler 4–64 px statt 0,3 px), die auch die
+    /// Ausreißer-Runden nicht lösen — gemessen bei etwa jedem vierten Lauf, unabhängig vom vorigen. Die weiteren Läufe suchen mit mehr
+    /// RANSAC-Durchgängen; behalten wird die Ausrichtung mit dem kleinsten Restfehler. Mit Gimbal (Drohne) bleibt es bei einem Lauf — er kostet
+    /// dort Minuten.
+    /// </summary>
     public async Task<EstimateResult> EstimateAsync(IReadOnlyList<SourceSpec> sources, Action<ProgressMessage>? progress, CancellationToken ct)
     {
+        var best = await EstimateOnceAsync(sources, again: false, progress, ct).ConfigureAwait(false);
+        if (best.Alignment.UsedGimbal)
+        {
+            return best;
+        }
+
+        for (var attempt = 1; attempt <= AlignRetries && _problems.Contains("residual"); attempt++)
+        {
+            logger.LogInformation("Hugin: Restfehler {Median:0.0} px zu groß — neu ausrichten ({Attempt}/{Retries}, cpfind wählt mit Zufall)",
+                best.Alignment.ResidualMedianPx, attempt, AlignRetries);
+            var kept = (_estimate, _optimized, _used, _problems);
+            EstimateResult? next = null;
+            try
+            {
+                next = await EstimateOnceAsync(sources, again: true, progress, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is ImagingWorkerException or HuginToolException && !ct.IsCancellationRequested)
+            {
+                // ein gescheiterter weiterer Lauf (zu wenige Merkmale, Zeitgrenze) nimmt die erste, brauchbare Ausrichtung nicht mit
+                logger.LogInformation("Hugin: weiterer Ausrichtungs-Lauf gescheitert ({Type}) — es bleibt der vorige", ex.GetType().Name);
+            }
+
+            if (next is not null && Better(next, _problems, best, kept._problems))
+            {
+                best = next;
+            }
+            else
+            {
+                (_estimate, _optimized, _used, _problems) = kept;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>
+    /// Besser ist ein Lauf mit weniger Problemen der Prüfung, bei gleich vielen einer, der nicht mehr Fotos auslässt und den kleineren
+    /// Restfehler hat (ein kleinerer Restfehler allein kann von ausgelassenen Fotos kommen).
+    /// </summary>
+    internal static bool Better(EstimateResult next, IReadOnlyCollection<string> nextProblems, EstimateResult best, IReadOnlyCollection<string> bestProblems)
+        => nextProblems.Count != bestProblems.Count
+            ? nextProblems.Count < bestProblems.Count
+            : next.Alignment.Dropped.Count <= best.Alignment.Dropped.Count && next.Alignment.ResidualMedianPx <= best.Alignment.ResidualMedianPx;
+
+    /// <summary>Weitere Ausrichtungs-Läufe ohne Gimbal, solange der Restfehler zu groß ist (bei ¼ Fehlschlag je Lauf bleiben ≈ 1,5 %).</summary>
+    internal const int AlignRetries = 2;
+
+    private async Task<EstimateResult> EstimateOnceAsync(IReadOnlyList<SourceSpec> sources, bool again, Action<ProgressMessage>? progress, CancellationToken ct)
+    {
         var clock = Stopwatch.StartNew();
-        ResetCompose();
         _estimate = null;
         _optimized = null;
-        ClearFiles("*");
-        _prepared = await worker.RunAsync<PrepareResult>(id => new PrepareRequest
+        if (!again || _prepared is null)
         {
-            Id = id,
-            Sources = sources,
-            DecodeEdge = HuginPanoramaStitcher.EstimateEdge,
-            OutputDir = workDir,
-            Sixteen = false,
-        }, progress, ct).ConfigureAwait(false);
+            ResetCompose();
+            ClearFiles("*");
+            _prepared = await worker.RunAsync<PrepareResult>(id => new PrepareRequest
+            {
+                Id = id,
+                Sources = sources,
+                DecodeEdge = HuginPanoramaStitcher.EstimateEdge,
+                OutputDir = workDir,
+                Sixteen = false,
+            }, progress, ct).ConfigureAwait(false);
+        }
+
         var prepared = _prepared.Sources.ToList();
         if (prepared.Count < MergeLimits.MinSources)
         {
@@ -208,6 +271,12 @@ internal sealed class HuginPipeline(ImagingWorkerProcess worker, IHuginProcessRu
         if (prepared.Max(s => Math.Max(s.Width, s.Height)) <= FullScaleEdge)
         {
             cpfind.Add("--fullscale"); // kleine Quellen nicht noch einmal halbieren (zu wenige Merkmale)
+        }
+
+        if (again)
+        {
+            // weiterer Versuch: mehr RANSAC-Durchgänge (Standard 1 000) — robustere Paare und andere Punkte als im ersten Lauf
+            cpfind.Add("--ransaciter=10000");
         }
 
         cpfind.AddRange(["--ncores=" + control.Threads.ToString(CultureInfo.InvariantCulture), "-o", "cp.pto", "project.pto"]);
@@ -394,12 +463,14 @@ internal sealed class HuginPipeline(ImagingWorkerProcess worker, IHuginProcessRu
     {
         try
         {
-            await runner.RunAsync(new HuginRun(tool, args, workDir, timeout), control, ct).ConfigureAwait(false);
+            await TrackAsync(runner.RunAsync(new HuginRun(tool, args, workDir, timeout), control, ct)).ConfigureAwait(false);
             return true;
         }
-        catch (HuginToolException ex) when (!ex.TimedOut)
+        catch (HuginToolException ex)
         {
-            logger.LogDebug("Hugin: optionaler Schritt {Tool} ohne Ergebnis", tool);
+            // auch eine Zeitüberschreitung: der Schritt ist optional (bis 0.5.58 ging sie als rohe HuginToolException hinaus — im Stapel
+            // brach der ganze Stapel ab statt der Serie; S5)
+            logger.LogDebug("Hugin: optionaler Schritt {Tool} ohne Ergebnis{TimedOut}", tool, ex.TimedOut ? " (Zeitgrenze)" : string.Empty);
             return false;
         }
     }
@@ -564,18 +635,8 @@ internal sealed class HuginPipeline(ImagingWorkerProcess worker, IHuginProcessRu
         }
 
         var bits = job.Sixteen ? 16 : 8;
-        var longEdge = Math.Max(canvas.CropWidth, canvas.CropHeight);
-        if (!job.Preview && longEdge * s > job.MaxEdge)
-        {
-            s = StepBelow(job.MaxEdge / (double)longEdge);
-            notes.Add(job.Format == WireOutputFormat.Tiff16 ? "size-reduced:tiff-edge" : "size-reduced:jpeg-edge");
-        }
-
-        if (!job.Preview && job.MaxFileBytes > 0 && canvas.CropPixels * s * s * 6 > job.MaxFileBytes)
-        {
-            s = StepBelow(Math.Sqrt(job.MaxFileBytes / (6.0 * canvas.CropPixels)));
-            notes.Add("size-reduced:tiff-size");
-        }
+        // JPEG-/TIFF-Kante und TIFF 4 GiB prüft das Fertigstellen am fertigen Zuschnitt (S11: hier an der Leinwand von AUTOOUTSIDE — bei der
+        // Kugel ≈ 1,6-mal so hoch — verkleinerte Hugin, wo das Fenster „Voll machbar“ sagte); hier nur der Speicher für enblend
 
         var sixteen = job.Sixteen;
         var fullPeak = PeakBytes(canvas.CropPixels, sixteen || (job.Preview && _used.Any(u => u.Decoder == WireDecoder.Dng)));
@@ -680,7 +741,8 @@ internal sealed class HuginPipeline(ImagingWorkerProcess worker, IHuginProcessRu
             FramePath = job.FramePath,
             Format = job.Format,
             JpegQuality = job.JpegQuality,
-            MaxEdge = job.MaxEdge,
+            MaxEdge = job.Preview ? 0 : job.MaxEdge,
+            MaxFileBytes = job.Preview ? 0 : job.MaxFileBytes,
             AlignmentProblems = job.Problems,
             AlignmentNotes = notes,
             ResidualMedianPx = job.Alignment.ResidualMedianPx,
@@ -784,7 +846,7 @@ internal sealed class HuginPipeline(ImagingWorkerProcess worker, IHuginProcessRu
     {
         try
         {
-            return await runner.RunAsync(new HuginRun(tool, args, workDir, timeout, output, anyExitCode), control, ct).ConfigureAwait(false);
+            return await TrackAsync(runner.RunAsync(new HuginRun(tool, args, workDir, timeout, output, anyExitCode), control, ct)).ConfigureAwait(false);
         }
         catch (HuginToolException ex) when (ex.TimedOut)
         {
@@ -847,6 +909,32 @@ internal sealed class HuginPipeline(ImagingWorkerProcess worker, IHuginProcessRu
     }
 
     public void DeleteWorkDirectory() => DeleteDirectory(workDir, logger);
+
+    private int _running;
+
+    /// <summary>Werkzeug-Lauf mitzählen (für <see cref="WaitIdleAsync"/>).</summary>
+    private async Task<T> TrackAsync<T>(Task<T> run)
+    {
+        Interlocked.Increment(ref _running);
+        try
+        {
+            return await run.ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _running);
+        }
+    }
+
+    /// <summary>Warten, bis kein Werkzeug dieser Sitzung mehr läuft (höchstens <paramref name="limit"/>).</summary>
+    internal async Task WaitIdleAsync(TimeSpan limit)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (Volatile.Read(ref _running) > 0 && clock.Elapsed < limit)
+        {
+            await Task.Delay(50).ConfigureAwait(false);
+        }
+    }
 
     /// <summary>Arbeitsordner löschen; was noch gesperrt ist, räumt die Aufräumrunde des Temp-Ordners später weg.</summary>
     internal static void DeleteDirectory(string directory, ILogger logger)

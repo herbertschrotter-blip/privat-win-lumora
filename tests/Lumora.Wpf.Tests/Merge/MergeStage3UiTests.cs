@@ -145,8 +145,10 @@ public sealed class MergeStage3UiTests : IDisposable
     // ---- Ausgabe und Größe -----------------------------------------------------------------------------------------------
 
     [Fact]
-    public Task Groesse_Voll_16K_8K_graut_Nicht_Machbares_mit_Grund_aus_und_merkt_die_Wahl() => OnUiAsync(async () =>
+    public Task Groesse_Voll_16K_8K_Voll_bleibt_mit_Grund_waehlbar_und_merkt_die_Wahl() => OnUiAsync(async () =>
     {
+        // bis 0.5.58 war „Voll“ ausgegraut, wenn es nicht ganz geht — entschieden in 0.5.59 (W6): wie Stufe 1 wählbar mit „wird auf n %
+        // verkleinert“ und Grund, nicht still 16K/8K
         var service = RawAndJpegService(_root);
         service.SizesFor = format =>
         [
@@ -159,9 +161,11 @@ public sealed class MergeStage3UiTests : IDisposable
         await WaitUntilAsync(() => vm.Preview is not null && vm.Sizes.Count == 3);
 
         var full = vm.Sizes.Single(s => s.Size == MergeSize.Full);
-        full.IsAvailable.Should().BeFalse();
-        full.Detail.Should().Contain("Größte passende Größe: 70 %").And.Contain("27.182 × 6.172");
-        vm.Sizes.Single(s => s.IsSelected).Size.Should().Be(MergeSize.K16, "Voll geht nicht — die größte machbare kleinere Stufe");
+        full.IsAvailable.Should().BeTrue();
+        full.Detail.Should().StartWith("wird auf").And.Contain("Größte passende Größe: 70 %").And.Contain("27.182 × 6.172");
+        vm.Sizes.Single(s => s.IsSelected).Size.Should().Be(MergeSize.Full, "nicht still auf 16K");
+
+        vm.Sizes.Single(s => s.Size == MergeSize.K16).IsSelected = true;
         vm.EstimateText.Should().Contain("16.384 × 3.720");
 
         vm.Sizes.Single(s => s.Size == MergeSize.K8).IsSelected = true;

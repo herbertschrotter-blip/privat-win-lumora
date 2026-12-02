@@ -33,6 +33,9 @@ internal sealed partial class PanoramaJobs
         var results = new PreparedSource?[request.Sources.Count];
         var smalls = new Mat?[request.Sources.Count];
         var heavyRaw = request.DecodeEdge == 0 && request.Sources.Any(s => Lumora.Imaging.Protocol.Raw.RawFormats.IsRaw(s.Path));
+        // gemischte Auswahl (DNG selbst entwickelt in 16 bit, JPEG bzw. Raw-Bilderweiterung in 8 bit): alle als 16 bit schreiben (× 257 wie
+        // die eigene Kette beim Rendern) — nona verlangt einen Pixeltyp für alle Bilder (Nachtrag 0.5.59, S2/H3)
+        var stretch = request.Sixteen && development is not null;
         var done = 0;
         try
         {
@@ -41,6 +44,11 @@ internal sealed partial class PanoramaJobs
                 var spec = request.Sources[i];
                 using var source = SourceReader.Read(spec, request.DecodeEdge, development, request.Sixteen, ct);
                 ct.ThrowIfCancellationRequested();
+                if (stretch && !Depth.Is16(source.Image))
+                {
+                    source.Image = Depth.To16(source.Image);
+                }
+
                 var name = PreparedName(i);
                 WriteTiff(source.Image, Path.Combine(request.OutputDir, name));
                 smalls[i] = ToneSample(source.Image);
@@ -154,6 +162,7 @@ internal sealed partial class PanoramaJobs
             }
 
             ct.ThrowIfCancellationRequested();
+            var scale = FitFormat(ref pano, ref fillMask, request, notes);
             var baseNotes = notes.ToList();
             var reference = request.Tone is { } t ? new ToneReference { Cdf = t.Cdf, Chroma = t.Chroma, LStd = t.LStd } : null;
             PanoComposer.ApplyLook(pano, reference, request.Settings, notes, ct);
@@ -169,7 +178,7 @@ internal sealed partial class PanoramaJobs
                 Image = pano,
                 FullWidth = (int)Math.Round(crop.Width / Math.Max(1e-6, request.Scale)),
                 FullHeight = (int)Math.Round(crop.Height / Math.Max(1e-6, request.Scale)),
-                Scale = request.Scale,
+                Scale = scale,
                 FullPeakBytes = request.FullPeakBytes,
                 Check = check,
                 Notes = notes,
@@ -182,34 +191,42 @@ internal sealed partial class PanoramaJobs
             };
             fillMask = null;
             pano = null!;
-            var target = new OutputTarget(request.Id, request.OutputPath, request.Format, request.JpegQuality);
-            PreviewFrame? previewFrame = null;
-            if (request.FramePath is { Length: > 0 } framePath && frame is not null)
-            {
-                JpegOutput.Write(frame, framePath, 80);
-                previewFrame = new PreviewFrame { Path = framePath, Width = frame.Width, Height = frame.Height, CropX = frameCrop.X, CropY = frameCrop.Y, CropWidth = frameCrop.Width, CropHeight = frameCrop.Height };
-            }
-
-            if (request.ExternalFill && outcome.FillMask is { } mask && Cv2.CountNonZero(mask) > 0)
-            {
-                var patches = GapFiller.Export(outcome.Image, mask, outcome.Equirect, request.OutputPath + ".fill");
-                if (patches.Count > 0)
-                {
-                    var waiting = Result(request.Id, request.OutputPath, outcome, clock) with { AwaitingFill = true, FillPatches = patches.Select(p => p.Spec).ToList(), Format = request.Format };
-                    _pending = new PendingRender(outcome, target, patches, clock);
-                    return waiting;
-                }
-            }
-
+            // ab hier gehört das Panorama dem Ergebnis: in jedem Fehlerfall freigeben (bis 0.5.58 blieb es nach einem Fehler beim
+            // Schreiben des Rahmens bzw. der Ausschnitte im langlebigen Sitzungsprozess liegen — H9)
+            var handedOver = false;
             try
             {
+                var target = new OutputTarget(request.Id, request.OutputPath, request.Format, request.JpegQuality);
+                PreviewFrame? previewFrame = null;
+                if (request.FramePath is { Length: > 0 } framePath && frame is not null)
+                {
+                    JpegOutput.Write(frame, framePath, 80);
+                    previewFrame = new PreviewFrame { Path = framePath, Width = frame.Width, Height = frame.Height, CropX = frameCrop.X, CropY = frameCrop.Y, CropWidth = frameCrop.Width, CropHeight = frameCrop.Height };
+                }
+
+                // Ausschnitte für LaMa nur, wenn das Ergebnis die Prüfung besteht — sonst speichert Lumora ohnehin nicht (H10)
+                if (request.ExternalFill && outcome.Check.Passed && outcome.FillMask is { } mask && Cv2.CountNonZero(mask) > 0)
+                {
+                    var patches = GapFiller.Export(outcome.Image, mask, outcome.Equirect, request.OutputPath + ".fill");
+                    if (patches.Count > 0)
+                    {
+                        var waiting = Result(request.Id, request.OutputPath, outcome, clock) with { AwaitingFill = true, FillPatches = patches.Select(p => p.Spec).ToList(), Format = request.Format };
+                        _pending = new PendingRender(outcome, target, patches, clock);
+                        handedOver = true;
+                        return waiting;
+                    }
+                }
+
                 progress(WorkerStep.Write, 0, 1);
                 Write(outcome.Image, target);
                 return Result(request.Id, request.OutputPath, outcome, clock) with { Format = request.Format, Frame = previewFrame };
             }
             finally
             {
-                outcome.Dispose();
+                if (!handedOver)
+                {
+                    outcome.Dispose();
+                }
             }
         }
         finally
@@ -225,13 +242,23 @@ internal sealed partial class PanoramaJobs
     /// Liest das Hugin-Panorama (TIFF, 8 oder 16 bit, mit Alphakanal = Deckung) Unicode-sicher; ohne Alphakanal gilt alles nicht Schwarze
     /// als gedeckt.
     /// </summary>
-    private static (Mat Image, Mat Coverage) ReadWithCoverage(string path)
+    internal static (Mat Image, Mat Coverage) ReadWithCoverage(string path)
     {
         Mat decoded;
         try
         {
-            using var buffer = ReadFileToMat(path);
-            decoded = Cv2.ImDecode(buffer, ImreadModes.Unchanged);
+            if (new FileInfo(path).Length > DirectReadAbove)
+            {
+                // über 2 GB (Speichern in voller Größe, 16 bit, ab ≈ 300 MP Leinwand): imdecode nimmt nur einen einzeiligen Puffer bis
+                // 2 GB — mehrzeilig lehnt es ab (bis 0.5.58 „Hugin-Ergebnis nicht lesbar“ nach dem ganzen enblend-Lauf). Der Arbeitsordner
+                // ist werkzeugtauglich (ANSI bzw. kurzer Name, HuginPaths.ToolSafe), also auch für imread
+                decoded = Cv2.ImRead(path, ImreadModes.Unchanged);
+            }
+            else
+            {
+                using var buffer = ReadFileToMat(path);
+                decoded = Cv2.ImDecode(buffer, ImreadModes.Unchanged);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OpenCVException)
         {
@@ -275,10 +302,10 @@ internal sealed partial class PanoramaJobs
         }
     }
 
-    /// <summary>
-    /// Datei in einen nativen Puffer lesen (große TIFF über 2 GB passen in kein .NET-Array): 1 × n bis 2 GB, darüber Zeilen zu 1 MB —
-    /// <c>imdecode</c> liest einen zusammenhängenden Puffer; überzählige Null-Bytes am Ende stören den TIFF-Leser nicht.
-    /// </summary>
+    /// <summary>Größere Hugin-Ergebnisse liest <c>imread</c> direkt vom Pfad (Tests setzen die Grenze herab, um den Weg zu erzwingen).</summary>
+    internal static long DirectReadAbove { get; set; } = int.MaxValue;
+
+    /// <summary>Datei (bis 2 GB) in einen nativen einzeiligen Puffer lesen — Unicode-sicher, ohne .NET-Array.</summary>
     private static unsafe Mat ReadFileToMat(string path)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20);
@@ -288,10 +315,12 @@ internal sealed partial class PanoramaJobs
             throw new IOException("Leere Datei.");
         }
 
-        const int cols = 1 << 20;
-        var buffer = length <= int.MaxValue
-            ? new Mat(1, (int)length, MatType.CV_8UC1)
-            : new Mat((int)((length + cols - 1) / cols), cols, MatType.CV_8UC1, Scalar.All(0));
+        if (length > int.MaxValue)
+        {
+            throw new IOException("Datei zu groß für den Puffer.");
+        }
+
+        var buffer = new Mat(1, (int)length, MatType.CV_8UC1);
         try
         {
             var target = (byte*)buffer.Data;
@@ -314,6 +343,54 @@ internal sealed partial class PanoramaJobs
             buffer.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// Grenzen des fertigen Formats am Zuschnitt (S11): längste Kante (JPEG/TIFF) und TIFF 4 GiB — passt der Zuschnitt nicht, wird er auf die
+    /// größte passende Stufe (bezogen auf die volle Auflösung) verkleinert, mit Hinweis. Liefert den Maßstab gegenüber voller Auflösung.
+    /// </summary>
+    internal static double FitFormat(ref Mat pano, ref Mat? fillMask, FinishRequest request, List<string> notes)
+    {
+        if (request.MaxEdge <= 0 && request.MaxFileBytes <= 0)
+        {
+            return request.Scale;
+        }
+
+        var scale = request.Scale > 0 ? request.Scale : 1.0;
+
+        double fullW = pano.Width / scale, fullH = pano.Height / scale;
+        var fit = scale;
+        if (request.MaxEdge > 0 && Math.Max(pano.Width, pano.Height) > request.MaxEdge)
+        {
+            fit = Math.Min(fit, PanoComposer.StepBelow(request.MaxEdge / Math.Max(fullW, fullH)));
+            notes.Add(request.Format == WireOutputFormat.Tiff16 ? "size-reduced:tiff-edge" : "size-reduced:jpeg-edge");
+        }
+
+        if (request.MaxFileBytes > 0 && pano.Width * (double)pano.Height * 6 > request.MaxFileBytes)
+        {
+            fit = Math.Min(fit, PanoComposer.StepBelow(Math.Sqrt(request.MaxFileBytes / (6.0 * fullW * fullH))));
+            notes.Add("size-reduced:tiff-size");
+        }
+
+        if (fit >= scale - 1e-9)
+        {
+            return scale;
+        }
+
+        var size = new Size(Math.Max(1, (int)Math.Round(fullW * fit)), Math.Max(1, (int)Math.Round(fullH * fit)));
+        var smaller = new Mat();
+        Cv2.Resize(pano, smaller, size, 0, 0, InterpolationFlags.Area);
+        pano.Dispose();
+        pano = smaller;
+        if (fillMask is not null)
+        {
+            var mask = new Mat();
+            Cv2.Resize(fillMask, mask, size, 0, 0, InterpolationFlags.Nearest);
+            fillMask.Dispose();
+            fillMask = mask;
+        }
+
+        return fit;
     }
 
     /// <summary>Zuschnitt wie in der eigenen Kette (<see cref="PanoComposer"/>), auf der Deckung des Hugin-Panoramas.</summary>

@@ -6,9 +6,16 @@ namespace Lumora.Imaging.Merge.Panorama.Hugin;
 
 /// <summary>
 /// Windows-Auftrag (Job Object) für ein Hugin-Werkzeug: endet der Auftrag (Abbrechen, Zeitgrenze, Ende des Aufrufs), enden alle seine
-/// Prozesse mit (<c>KILL_ON_JOB_CLOSE</c>); ein Absturz beendet den Prozess sofort ohne Windows-Fehlerberichterstattung
-/// (<c>DIE_ON_UNHANDLED_EXCEPTION</c> — es entsteht kein Bericht außerhalb des Containers der versteckten Bibliothek). Ohne Auftrag
-/// (ältere Systeme, verschachtelte Aufträge nicht erlaubt) bleibt <see cref="Process.Kill(bool)"/> mit dem ganzen Prozessbaum.
+/// Prozesse mit (<c>KILL_ON_JOB_CLOSE</c>); ein unbehandelter Ausnahmefehler beendet den Prozess sofort (<c>DIE_ON_UNHANDLED_EXCEPTION</c>).
+/// Ohne Auftrag (ältere Systeme, verschachtelte Aufträge nicht erlaubt) bleibt <see cref="Process.Kill(bool)"/> mit dem ganzen Prozessbaum.
+/// <para>
+/// <b>Keine Fehlerberichte</b> (versteckte Bibliothek, ADR-0078 Nachtrag 0.5.59 S8): Der Auftrag allein verhindert sie nicht — <c>abort</c>,
+/// <c>__fastfail</c> und /GS-Fehler gehen an ihm vorbei; gemessen legte Windows dann einen Bericht unter
+/// <c>%ProgramData%\Microsoft\Windows\WER\ReportArchive</c> und einen Speicherabzug unter <c>%LOCALAPPDATA%\CrashDumps</c> ab. Deshalb startet
+/// <see cref="StartWithoutErrorReports"/> jedes Werkzeug mit der Fehlerbehandlung <c>SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS</c>
+/// (vom Kindprozess geerbt; nur für den Start in Lumora gesetzt und danach zurückgestellt — keine Einstellung des Systems): dann entstand
+/// in denselben Fällen weder Bericht noch Abzug.
+/// </para>
 /// </summary>
 internal sealed class HuginProcessJob : IDisposable
 {
@@ -21,6 +28,32 @@ internal sealed class HuginProcessJob : IDisposable
     private HuginProcessJob(nint handle)
     {
         _handle = handle;
+    }
+
+    private const uint SemFailCriticalErrors = 0x0001;
+    private const uint SemNoGpFaultErrorBox = 0x0002;
+    private const uint SemNoOpenFileErrorBox = 0x8000;
+
+    private static readonly Lock StartLock = new();
+
+    /// <summary>
+    /// Startet einen Prozess, der die Fehlerbehandlung „ohne Fehlerbericht“ erbt: setzt sie für diesen Prozess nur um den Start herum und
+    /// stellt den vorigen Wert danach wieder her (ein Start zur Zeit).
+    /// </summary>
+    public static Process? StartWithoutErrorReports(ProcessStartInfo info)
+    {
+        lock (StartLock)
+        {
+            var before = SetErrorMode(SemFailCriticalErrors | SemNoGpFaultErrorBox | SemNoOpenFileErrorBox);
+            try
+            {
+                return Process.Start(info);
+            }
+            finally
+            {
+                SetErrorMode(before);
+            }
+        }
     }
 
     /// <summary>Neuer Auftrag oder null, wenn Windows keinen anlegt.</summary>
@@ -130,5 +163,8 @@ internal sealed class HuginProcessJob : IDisposable
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(nint handle);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint SetErrorMode(uint mode);
 #pragma warning restore SYSLIB1054
 }

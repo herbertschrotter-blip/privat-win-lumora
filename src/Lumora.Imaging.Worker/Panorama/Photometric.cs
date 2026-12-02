@@ -369,6 +369,30 @@ internal sealed class Photometric
         }
     }
 
+    /// <summary>Ab hier (linear, ≈ 95 % in sRGB) läuft eine abdunkelnde Verstärkung weich gegen 1 aus.</summary>
+    internal const double WhiteKnee = 0.9;
+
+    /// <summary>
+    /// Anteil, um den eine abdunkelnde Verstärkung an diesem Pixel zurückgenommen wird — aus seinem hellsten Kanal <paramref name="max"/>
+    /// (0 bis <paramref name="knee"/>, 1 bei Weiß; Nachtrag 0.5.59): Dunkelte der Ausgleich ein Bild ab (Faktor &lt; 1), wurden gesättigte
+    /// Lichter — die Sonne, ihr Schein — grau (Kugel-15: L* 88 statt 100). Für alle Kanäle derselbe Anteil (aus dem hellsten Kanal): je
+    /// Kanal gerechnet hielt sich nur Blau, und der helle Himmel um die Sonne kippte ins Violette.
+    /// </summary>
+    internal static double WhiteShare(double max, double knee = WhiteKnee)
+    {
+        if (max <= knee)
+        {
+            return 0;
+        }
+
+        var t = Math.Clamp((max - knee) / (1 - knee), 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    /// <summary>Verstärkung <paramref name="factor"/> eines Kanals, unter 1 um <paramref name="share"/> zurückgenommen (stetig, steigend).</summary>
+    internal static double KeepWhite(double x, double factor, double share)
+        => factor >= 1 || share <= 0 ? x * factor : x * (factor + (1 - factor) * share);
+
     /// <summary>Wendet das Modell auf ein Bild der Kamera <paramref name="k"/> an (beliebige Auflösung), in place.</summary>
     public unsafe void Apply(Mat img, int k)
     {
@@ -397,7 +421,9 @@ internal sealed class Photometric
                 {
                     var r2 = (Math.Pow(x - (w - 1) / 2.0, 2) + dy2) / hd2;
                     var v = vlut[Math.Min(n, (int)(r2 / 1.25 * n))];
-                    double cr = lin[row[x * 3 + 2]] * fr * v, cg = lin[row[x * 3 + 1]] * fg * v, cb = lin[row[x * 3]] * fb * v;
+                    double lr = lin[row[x * 3 + 2]], lg = lin[row[x * 3 + 1]], lb = lin[row[x * 3]];
+                    var share = WhiteShare(Math.Max(lr, Math.Max(lg, lb)));
+                    double cr = KeepWhite(lr, fr * v, share), cg = KeepWhite(lg, fg * v, share), cb = KeepWhite(lb, fb * v, share);
                     var mx = Math.Max(cr, Math.Max(cg, cb));
                     if (mx > 1)
                     {
@@ -426,9 +452,10 @@ internal sealed class Photometric
                 c[0] = Dec[row[x * 3 + 2]];
                 c[1] = Dec[row[x * 3 + 1]];
                 c[2] = Dec[row[x * 3]];
-                c[0] *= fr * v;
-                c[1] *= fg * v;
-                c[2] *= fb * v;
+                var share = WhiteShare(Math.Max(c[0], Math.Max(c[1], c[2])));
+                c[0] = KeepWhite(c[0], fr * v, share);
+                c[1] = KeepWhite(c[1], fg * v, share);
+                c[2] = KeepWhite(c[2], fb * v, share);
                 var mx = Math.Max(c[0], Math.Max(c[1], c[2]));
                 if (mx > 1)
                 {

@@ -92,6 +92,47 @@ public sealed class HuginFinishTests : IDisposable
     }
 
     [Fact]
+    public async Task Lesegrenze_von_OpenCV_kommt_aus_der_Umgebung_des_Hilfsprozesses()
+    {
+        // Review 0.5.59: OpenCV liest standardmäßig höchstens 2^30 Pixel — ein Hugin-Ergebnis über ≈ 1,07 Gigapixel (erst nach enblend auf die
+        // Formatgrenzen verkleinert) wäre „nicht lesbar“. Der Hilfsprozess startet mit 2^34; hier umgekehrt mit 1 000 gesetzt, damit sichtbar
+        // wird, dass OpenCV im Hilfsprozess den Wert aus dessen Start-Umgebung nimmt.
+        WorkerLimits.MaxReadPixels.Should().BeGreaterThan(1L << 30);
+        var input = Pano(120, 60, sixteen: false, (x, y) => true);
+        var defaults = ImagingWorkerProcessTests.Options();
+        var options = new ImagingWorkerOptions
+        {
+            ExePath = defaults.ExePath,
+            SilenceTimeout = defaults.SilenceTimeout,
+            CancelGrace = defaults.CancelGrace,
+            Environment = new Dictionary<string, string>(defaults.Environment) { ["OPENCV_IO_MAX_IMAGE_PIXELS"] = "1000" },
+        };
+        FinishRequest Request(int id) => new()
+        {
+            Id = id,
+            InputPath = input,
+            OutputPath = Path.Combine(_dir, "ergebnis.jpg"),
+            Settings = new ComposeSpec { Projection = WireProjection.Cylindrical, Crop = WireCrop.Straight },
+            Projection = WireProjection.Cylindrical,
+            ImageExtentPx = 60,
+            Scale = 1,
+            Format = WireOutputFormat.Jpeg,
+            UsedImages = 2,
+            TotalImages = 2,
+            Bits = 8,
+        };
+
+        await using (var normal = await StartAsync())
+        {
+            (await normal.RunAsync<ComposeResult>(Request, null, CancellationToken.None)).Width.Should().BeGreaterThan(0, "mit der Grenze des Hilfsprozesses lesbar");
+        }
+
+        await using var worker = await ImagingWorkerProcess.StartAsync(options, Path.Combine(_dir, "temp"), 2);
+        var act = () => worker.RunAsync<ComposeResult>(Request, null, CancellationToken.None);
+        await act.Should().ThrowAsync<Lumora.Imaging.Worker.ImagingWorkerException>("120 × 60 px liegen über der gesetzten Grenze");
+    }
+
+    [Fact]
     public async Task Gerade_Kanten_schneiden_nur_Gedecktes_aus_und_pruefen_Hoehe_und_Probleme()
     {
         // gedeckt: Band von 20 % bis 80 % der Höhe, links und rechts 5 % frei
@@ -211,5 +252,190 @@ public sealed class HuginFinishTests : IDisposable
         var limited = PanoramaJobs.LimitBand(new Rect(0, 100, 3600, 1200), request with { HorizonRow = 700 }, notes);
         limited.Height.Should().Be(800);
         limited.Y.Should().Be(700 - 336);
+    }
+
+    // ------------------------------------------------------------------ Befunde der Prüfung (Nachtrag 0.5.59)
+
+    [Fact]
+    public async Task Vorbereiten_schreibt_gemischte_Auswahl_beim_Speichern_ganz_in_16_bit()
+    {
+        // DNG (eigene Entwicklung, 16 bit) und JPEG gemischt: nona verlangt einen Pixeltyp für alle Bilder (S2/H3) — bis 0.5.58 kam das JPEG
+        // als 8-bit-TIFF
+        using var scene = new SyntheticScene(seed: 4);
+        using var a = scene.Render(0, 0, 500, 600, 400);
+        using var b = scene.Render(25, 0, 500, 600, 400);
+        Directory.CreateDirectory(_dir);
+        var dng = Path.Combine(_dir, "DJI_0001.DNG");
+        SyntheticDng.Write(dng, a, new SyntheticDng.Options());
+        var jpg = SyntheticScene.Save(b, Path.Combine(_dir, "DJI_0002.JPG"));
+        await using var worker = await StartAsync();
+        var outDir = Path.Combine(_dir, "work16");
+        var prepared = await worker.RunAsync<PrepareResult>(id => new PrepareRequest
+        {
+            Id = id,
+            Sources = [new SourceSpec { Path = dng, Index = 0 }, new SourceSpec { Path = jpg, Index = 1 }],
+            DecodeEdge = 0,
+            OutputDir = outDir,
+            Sixteen = true,
+        }, null, CancellationToken.None);
+
+        prepared.Sources.Should().OnlyContain(s => s.Bits == 16);
+        foreach (var name in new[] { "src000.tif", "src001.tif" })
+        {
+            using var tif = Cv2.ImDecode(File.ReadAllBytes(Path.Combine(outDir, name)), ImreadModes.Unchanged);
+            tif.Depth().Should().Be(MatType.CV_16U, name);
+        }
+
+        using var jpeg16 = Cv2.ImDecode(File.ReadAllBytes(Path.Combine(outDir, "src001.tif")), ImreadModes.Unchanged);
+        using var jpeg8 = Cv2.ImRead(jpg, ImreadModes.Color);
+        (Cv2.Mean(jpeg16).Val1 / 257).Should().BeApproximately(Cv2.Mean(jpeg8).Val1, 2, "× 257 gestreckt, nicht dunkel");
+
+        // ohne DNG bleibt es bei 8 bit (Ausrichten, nur JPEG)
+        var eight = await worker.RunAsync<PrepareResult>(id => new PrepareRequest
+        {
+            Id = id,
+            Sources = [new SourceSpec { Path = jpg, Index = 0 }],
+            DecodeEdge = 0,
+            OutputDir = Path.Combine(_dir, "work8"),
+            Sixteen = true,
+        }, null, CancellationToken.None);
+        eight.Sources.Should().OnlyContain(s => s.Bits == 8);
+    }
+
+    [Fact]
+    public void Hugin_Ergebnis_ueber_2_GB_liest_imread_vom_Pfad()
+    {
+        // H1: imdecode nimmt nur einen einzeiligen Puffer bis 2 GB — der frühere Weg (Zeilen zu 1 MB) scheitert schon an einer kleinen Datei;
+        // darüber liest jetzt imread vom werkzeugtauglichen Pfad. Die Grenze wird für den Test herabgesetzt (der Weg ist derselbe).
+        var input = Pano(300, 200, sixteen: true, (x, y) => y > 20 && y < 180, "gross.tif");
+        var bytes = File.ReadAllBytes(input);
+        using (var rows = new Mat((bytes.Length + 1023) / 1024, 1024, MatType.CV_8UC1, Scalar.All(0)))
+        {
+            System.Runtime.InteropServices.Marshal.Copy(bytes, 0, rows.Data, bytes.Length);
+            var failed = false;
+            try
+            {
+                using var bad = Cv2.ImDecode(rows, ImreadModes.Unchanged);
+                failed = bad.Empty();
+            }
+            catch (OpenCVException)
+            {
+                failed = true;
+            }
+
+            failed.Should().BeTrue("mehrzeiliger Puffer: so las 0.5.58 Dateien über 2 GB");
+        }
+
+        var (viaBuffer, coverBuffer) = PanoramaJobs.ReadWithCoverage(input);
+        var before = PanoramaJobs.DirectReadAbove;
+        try
+        {
+            PanoramaJobs.DirectReadAbove = 0;
+            var (viaPath, coverPath) = PanoramaJobs.ReadWithCoverage(input);
+            using (viaBuffer)
+            using (coverBuffer)
+            using (viaPath)
+            using (coverPath)
+            {
+                (viaPath.Depth(), viaPath.Channels()).Should().Be((MatType.CV_16U, 3));
+                Cv2.Norm(viaPath, viaBuffer, NormTypes.INF).Should().Be(0);
+                Cv2.Norm(coverPath, coverBuffer, NormTypes.INF).Should().Be(0);
+            }
+        }
+        finally
+        {
+            PanoramaJobs.DirectReadAbove = before;
+        }
+    }
+
+    [Fact]
+    public async Task Ohne_bestandene_Pruefung_keine_Ausschnitte_fuer_LaMa()
+    {
+        // H10: mit Füllen außerhalb wurden Ausschnitte auch für ein nicht speicherbares Ergebnis ausgelagert und gefüllt
+        var input = Pano(800, 400, sixteen: false, (x, y) => y > 60 + x / 20 && y < 340 - x / 30);
+        await using var worker = await StartAsync();
+        var r = await worker.RunAsync<ComposeResult>(id => new FinishRequest
+        {
+            Id = id,
+            InputPath = input,
+            OutputPath = Path.Combine(_dir, "luecken.jpg"),
+            Settings = new ComposeSpec { Crop = WireCrop.Fill },
+            ImageExtentPx = 300,
+            ExternalFill = true,
+            AlignmentProblems = ["residual"],
+        }, null, CancellationToken.None);
+        r.Check.Passed.Should().BeFalse();
+        r.AwaitingFill.Should().BeFalse("nicht speicherbar: kein Modell-Lauf");
+        File.Exists(r.OutputPath).Should().BeTrue();
+
+        var ok = await worker.RunAsync<ComposeResult>(id => new FinishRequest
+        {
+            Id = id,
+            InputPath = input,
+            OutputPath = Path.Combine(_dir, "luecken2.jpg"),
+            Settings = new ComposeSpec { Crop = WireCrop.Fill },
+            ImageExtentPx = 300,
+            ExternalFill = true,
+        }, null, CancellationToken.None);
+        ok.AwaitingFill.Should().BeTrue("bestanden: Ausschnitte für LaMa");
+    }
+
+    [Fact]
+    public async Task Fehler_beim_Datei_Zugriff_nennt_keinen_Pfad()
+    {
+        // H11: die Meldung einer IOException enthielt den Pfad — in der versteckten Bibliothek ein Ort im Container — und ging ins Protokoll
+        Directory.CreateDirectory(_dir);
+        var blocker = Path.Combine(_dir, "Geheimer Ordner 4711");
+        File.WriteAllText(blocker, "eine Datei, wo ein Ordner hin soll");
+        using var scene = new SyntheticScene(seed: 2);
+        using var v = scene.Render(0, 0, 500, 300, 200);
+        var jpg = SyntheticScene.Save(v, Path.Combine(_dir, "q.jpg"));
+        await using var worker = await StartAsync();
+        var act = () => worker.RunAsync<PrepareResult>(id => new PrepareRequest
+        {
+            Id = id,
+            Sources = [new SourceSpec { Path = jpg, Index = 0 }],
+            DecodeEdge = 200,
+            OutputDir = Path.Combine(blocker, "work"),
+        }, null, CancellationToken.None);
+        var error = (await act.Should().ThrowAsync<Lumora.Imaging.Worker.ImagingWorkerException>()).Which;
+        error.Message.Should().NotContain("4711").And.NotContain(_dir);
+
+        // Review 0.5.59: der Grund bleibt erkennbar (nur der Typ verschwieg einen vollen Datenträger), der Pfad nicht
+        Program.FileErrorDetail(new IOException(@"Kein Platz auf C:\Geheim\4711", unchecked((int)0x80070070))).Should().Be("IOException (Datenträger voll)");
+        Program.FileErrorDetail(new UnauthorizedAccessException(@"C:\Geheim\4711")).Should().Be("UnauthorizedAccessException (kein Zugriff)");
+        Program.FileErrorDetail(new IOException(@"C:\Geheim\4711", unchecked((int)0x80131620))).Should().Be("IOException (0x80131620)");
+    }
+
+    [Fact]
+    public async Task Grenzen_des_Formats_gelten_am_fertigen_Zuschnitt_nicht_an_der_Leinwand()
+    {
+        // S11: Hugins Leinwand (AUTOOUTSIDE) ist höher als der fertige Zuschnitt — geprüft wird jetzt am Zuschnitt
+        var input = Pano(1200, 600, sixteen: true, (x, y) => y > 150 && y < 450, "leinwand.tif");
+        await using var worker = await StartAsync();
+        FinishRequest Request(string name, int maxEdge, long maxBytes) => new()
+        {
+            InputPath = input,
+            OutputPath = Path.Combine(_dir, name),
+            Settings = new ComposeSpec { Projection = WireProjection.Cylindrical, Crop = WireCrop.Straight },
+            Projection = WireProjection.Cylindrical,
+            ImageExtentPx = 300,
+            Scale = 1,
+            Format = WireOutputFormat.Tiff16,
+            Bits = 16,
+            MaxEdge = maxEdge,
+            MaxFileBytes = maxBytes,
+        };
+
+        // Leinwand 1200 × 600 × 6 Byte = 4,3 MB; der Zuschnitt (≈ 1200 × 290) passt in 2,2 MB — keine Verkleinerung
+        var fits = await worker.RunAsync<ComposeResult>(id => Request("passt.tif", 65_535, 2_200_000) with { Id = id }, null, CancellationToken.None);
+        fits.Scale.Should().Be(1);
+        fits.Notes.Should().NotContain(n => n.StartsWith("size-reduced", StringComparison.Ordinal));
+
+        var reduced = await worker.RunAsync<ComposeResult>(id => Request("klein.tif", 1000, 0) with { Id = id }, null, CancellationToken.None);
+        reduced.Scale.Should().BeLessThan(1);
+        Math.Max(reduced.Width, reduced.Height).Should().BeLessThanOrEqualTo(1000);
+        reduced.Notes.Should().Contain("size-reduced:tiff-edge");
+        reduced.FullWidth.Should().Be(fits.FullWidth, "volle Auflösung bleibt gemeldet");
     }
 }

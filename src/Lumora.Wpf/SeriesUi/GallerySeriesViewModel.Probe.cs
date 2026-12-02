@@ -24,6 +24,8 @@ public sealed partial class GallerySeriesViewModel
 {
     private CancellationTokenSource? _probeCts;
     private int _probeSeriesId;
+    private int _probeApplyVersion;
+    private int _probeAutoRequests;
 
     /// <summary>Probe-Vorschau für die gezeigte Serie möglich (Dienst da, Panorama-Serie).</summary>
     [ObservableProperty] private bool _showsProbe;
@@ -87,6 +89,7 @@ public sealed partial class GallerySeriesViewModel
             _probeCts?.Dispose();
             _probeCts = null;
             ProbeImage = null;
+            _probeAutoRequests = 0; // die selbsttätigen Neu-Anforderungen zählen je Serie (Review 0.5.59)
         }
 
         _probeSeriesId = seriesId;
@@ -125,14 +128,20 @@ public sealed partial class GallerySeriesViewModel
             return;
         }
 
+        var version = ++_probeApplyVersion;
         ProbeText = Describe(probe);
+        if (probe.State is SeriesProbeState.Ready or SeriesProbeState.Failed)
+        {
+            _probeAutoRequests = 0;
+        }
+
         if (probe.State == SeriesProbeState.Ready && probe.ImagePath is { } path)
         {
             // ohne Dateisperre und abseits des UI-Threads laden (die Datei wird bei einer Änderung der Serie ersetzt)
             var image = await Task.Run(() => MergeViewModel.LoadImage(path)).ConfigureAwait(true);
-            if (probe.SeriesId != _probeSeriesId)
+            if (probe.SeriesId != _probeSeriesId || version != _probeApplyVersion)
             {
-                return;
+                return; // inzwischen gilt ein neuerer Zustand (W10: sonst überschrieb das alte Bild ein späteres „rechnet“)
             }
 
             ProbeImage = image;
@@ -199,6 +208,16 @@ public sealed partial class GallerySeriesViewModel
             }
         }
 
+        // Die gezeigte Serie fällt auf „wartet“ zurück (eine abgebrochene Rechnung, etwa nach A → B → A binnen einer Sekunde, endet erst
+        // jetzt): selbst neu anfordern — die Leiste zeigt die Serie ja (W9; höchstens zweimal bis zum nächsten Ergebnis)
+        if (probe.State == SeriesProbeState.None && _probe is not null && probe.SeriesId == _probeSeriesId && ShowsProbe
+            && OpenSeries?.Id == probe.SeriesId && _probeAutoRequests < 2)
+        {
+            _probeAutoRequests++;
+            await ProbeAsync(probe.SeriesId, request: true).ConfigureAwait(true);
+            return;
+        }
+
         await ApplyProbeAsync(probe).ConfigureAwait(true);
     }
 
@@ -208,6 +227,7 @@ public sealed partial class GallerySeriesViewModel
         _probeCts?.Dispose();
         _probeCts = null;
         _probeSeriesId = 0;
+        _probeAutoRequests = 0;
         ShowsProbe = false;
         ProbeImage = null;
         ProbeState = SeriesProbeState.None;

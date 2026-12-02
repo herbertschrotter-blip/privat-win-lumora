@@ -165,7 +165,10 @@ public sealed class MergeGalleryActions : IMergeResultActions
         var recipe = MergeRecipe.FromJson(info.RecipeJson);
         var sources = info.Sources.Where(s => !s.Missing).OrderBy(s => s.Position).Select(s => s.FileId).ToList();
         var options = recipe?.Options is { } o ? o with { ColorBoost = recipe.ColorBoost, SphereForm = recipe.SphereForm } : null;
-        await StartAsync(new MergeStart(sources, albumId, albumName, options, info.SeriesId, resultFileId, recipe?.Format, recipe?.Size, recipe?.Tool), owner).ConfigureAwait(true);
+        // Werkzeug aus dem Rezept: null heißt dort „eigene Kette“ (W1: bis 0.5.58 las das Fenster null als „Einstellung“ und rechnete ein
+        // Lumora-Panorama mit Hugin neu, sobald Hugin vorgewählt war); ohne Rezept gilt die Einstellung
+        var tool = recipe is null ? (MergeTool?)null : recipe.Tool ?? MergeTool.Lumora;
+        await StartAsync(new MergeStart(sources, albumId, albumName, options, info.SeriesId, resultFileId, recipe?.Format, recipe?.Size, tool), owner).ConfigureAwait(true);
     }
 
     // ------------------------------------------------------------------ Serien aus der Lightbox (Stufe 3 Teil B, Rest aus Stufe 2)

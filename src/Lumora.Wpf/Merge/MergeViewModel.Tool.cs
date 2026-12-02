@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,6 +22,16 @@ public sealed partial class MergeViewModel
 {
     private MergeTool _tool = MergeTool.Lumora;
     private HuginStatus? _hugin;
+
+    /// <summary>Hinweise zum Werkzeug (W13, W14) — bleiben über eine neue Analyse stehen, bis das Werkzeug gewechselt wird.</summary>
+    private readonly List<MergeNoteItem> _toolNotes = [];
+
+    private void AddToolNote(string text)
+    {
+        var note = new MergeNoteItem(text, MergeNoteKind.Info);
+        _toolNotes.Add(note);
+        Notes.Add(note);
+    }
 
     /// <summary>Werkzeug der laufenden Sitzung.</summary>
     public MergeTool Tool => _tool;
@@ -64,6 +75,13 @@ public sealed partial class MergeViewModel
 
         var wanted = _start.Tool ?? _settings.Tool;
         _tool = wanted == MergeTool.Hugin && HuginReady ? MergeTool.Hugin : MergeTool.Lumora;
+        if (wanted == MergeTool.Hugin && !HuginReady)
+        {
+            // Rezept bzw. Vorauswahl Hugin ohne bereites Hugin: nicht still auf die eigene Kette (W13)
+            AddToolNote((_start.Tool == MergeTool.Hugin ? "Dieses Panorama wurde mit Hugin gerechnet" : "Vorauswahl „Mit Hugin rechnen“")
+                + " — Hugin ist nicht bereit (" + (_hugin?.Reason ?? MergeTexts.HuginNotInstalled).TrimEnd('.') + "); gerechnet wird mit der eigenen Kette.");
+        }
+
         NotifyTool();
     }
 
@@ -76,6 +94,12 @@ public sealed partial class MergeViewModel
         }
 
         _tool = tool;
+        foreach (var note in _toolNotes)
+        {
+            Notes.Remove(note);
+        }
+
+        _toolNotes.Clear();
         NotifyTool();
         if (_suppress || !_loaded)
         {
@@ -111,6 +135,7 @@ public sealed partial class MergeViewModel
         if (_tool == MergeTool.Hugin && SelectedProjection == PanoramaProjection.ShiftOnly)
         {
             SelectProjection(PanoramaProjection.Auto);
+            AddToolNote(MergeTexts.HuginNoShiftOnly.TrimEnd('.') + " — gerechnet wird mit „Automatisch“."); // W14
         }
     }
 
@@ -118,7 +143,10 @@ public sealed partial class MergeViewModel
     [RelayCommand]
     private void OpenModelPackages() => _results?.OpenModelPackages();
 
-    /// <summary>Hugin nach dem Laden in Modelle &amp; Daten neu prüfen (Fenster wieder aktiv).</summary>
+    /// <summary>
+    /// Hugin und das LaMa-Modell nach dem Laden in Modelle &amp; Daten neu prüfen (Fenster wieder aktiv, W15). Wirft nie — der Aufruf kommt aus
+    /// <c>Activated</c> (async void): ein Abbrechen beim Schließen landete sonst als „Unerwarteter Fehler“ (W8).
+    /// </summary>
     internal async Task RefreshHuginAsync()
     {
         if (!_loaded || Volatile.Read(ref _disposed) != 0)
@@ -130,14 +158,25 @@ public sealed partial class MergeViewModel
         try
         {
             _hugin = await _service.GetHuginStatusAsync(_life.Token).ConfigureAwait(true);
+            await CheckInpaintAsync().ConfigureAwait(true);
         }
-        catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+        catch (OperationCanceledException)
+        {
+            return; // Fenster wird geschlossen
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             _logger.LogDebug(ex, "Zusammenfügen: Hugin nicht prüfbar");
             return;
         }
 
-        if (before != HuginReady && !HuginReady && _tool == MergeTool.Hugin)
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        // Werkzeug nur vor dem Speichern umstellen (W12: beim Speichern bzw. danach passte die Schrittliste bzw. „Rückgängig“ sonst nicht)
+        if (before != HuginReady && !HuginReady && _tool == MergeTool.Hugin && Phase == MergePhase.Setup)
         {
             _tool = MergeTool.Lumora; // Hugin entfernt: zurück zur eigenen Kette
             NotifyTool();

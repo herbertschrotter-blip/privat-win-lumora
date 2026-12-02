@@ -54,6 +54,18 @@ internal static class SyntheticDng
         /// <summary>Faktor auf die Szene je Pixel (z. B. Lichter über Weiß), null = 1.</summary>
         public Func<int, int, double>? Brightness { get; init; }
 
+        /// <summary>Weißes Licht, das je Pixel dazukommt (linear, sRGB-Weiß = 1) — Schein um eine Sonne, Dunst (Nachtrag 0.5.59), null = keins.</summary>
+        public Func<int, int, double>? Glow { get; init; }
+
+        /// <summary>Breite im Kopf des Rohbilds überschreiben (beschädigter Kopf, Nachtrag 0.5.59 H12).</summary>
+        public uint? CorruptRawWidth { get; init; }
+
+        /// <summary>Bayer-Muster (0 = R, 1 = G, 2 = B; Reihenfolge oben links, oben rechts, unten links, unten rechts), null = RGGB (H13).</summary>
+        public int[]? Cfa { get; init; }
+
+        /// <summary>8-bit-Rohwerte (Quadratwurzel) mit Linearisierungstabelle auf 16 bit statt 16-bit-Rohwerten (H13).</summary>
+        public bool EightBitLinearized { get; init; }
+
         /// <summary>DefaultCrop: so viele Pixel Rand je Seite.</summary>
         public int CropMargin { get; init; } = 2;
 
@@ -68,6 +80,21 @@ internal static class SyntheticDng
 
         /// <summary>GPS-Verzeichnis (Breite, Länge, Höhe in m, GPS-Zeit 08:15:32 am 2024-07-12), null = ohne.</summary>
         public (double Lat, double Lon, double Alt)? Gps { get; init; }
+
+        /// <summary>Rand außerhalb der aktiven Fläche (oben, links; Nachtrag 0.5.59 H2): das Rohbild ist so viel größer, der Rand schwarz.</summary>
+        public (int Top, int Left) ActiveOffset { get; init; }
+
+        /// <summary>
+        /// Vignettierung über eine Bayer-GainMap in Opcode-Liste 2 statt Liste 3 (wie Handys): je Bayer-Stelle eine Karte mit Zeilen-/Spaltenabstand
+        /// 2 (Nachtrag 0.5.59 H2).
+        /// </summary>
+        public bool GainMapInList2 { get; init; }
+
+        /// <summary>
+        /// Zusätzliche Farb-Vignettierung je Ebene (Anteil in der Ecke für R, G, B) mit drei getrennten GainMaps (Plane 0, 1, 2) in Liste 3
+        /// (Nachtrag 0.5.59 H6), null = keine.
+        /// </summary>
+        public (double R, double G, double B)? PlaneVignette { get; init; }
     }
 
     /// <summary>Kamerawerte (linear, vor Belichtung) des sRGB-Weiß.</summary>
@@ -92,7 +119,7 @@ internal static class SyntheticDng
         var max = white.Max();
         var neutral = o.Neutral ?? [white[0] / white[1], 1, white[2] / white[1]];
         var raw = new ushort[w * h];
-        int[] pattern = [0, 1, 1, 2];
+        var pattern = o.Cfa ?? [0, 1, 1, 2];
         var lin = Enumerable.Range(0, 256).Select(v =>
         {
             var c = v / 255.0;
@@ -105,6 +132,14 @@ internal static class SyntheticDng
             {
                 var p = bgr.At<Vec3b>(y, x);
                 double r = lin[p.Item2], g = lin[p.Item1], b = lin[p.Item0];
+                if (o.Glow?.Invoke(x, y) is { } glow and > 0)
+                {
+                    var k = o.Brightness?.Invoke(x, y) ?? 1;
+                    r += glow / k;
+                    g += glow / k;
+                    b += glow / k;
+                }
+
                 var xyz = new[] { SrgbToXyz[0] * r + SrgbToXyz[1] * g + SrgbToXyz[2] * b, SrgbToXyz[3] * r + SrgbToXyz[4] * g + SrgbToXyz[5] * b, SrgbToXyz[6] * r + SrgbToXyz[7] * g + SrgbToXyz[8] * b };
                 var c = pattern[(y & 1) * 2 + (x & 1)];
                 var cam = Dot(o.ColorMatrix, c * 3, xyz);
@@ -115,8 +150,113 @@ internal static class SyntheticDng
             }
         }
 
-        var gainMap = o.Vignette < 1 && o.WriteGainMap ? GainMapOpcode(w, h, o.Vignette) : null;
-        WriteFile(path, w, h, raw, neutral, gainMap, o);
+        if (o.PlaneVignette is { } pv)
+        {
+            double[] fall = [pv.R, pv.G, pv.B];
+            for (var y = 0; y < h; y++)
+            {
+                for (var x = 0; x < w; x++)
+                {
+                    var c = pattern[(y & 1) * 2 + (x & 1)];
+                    var rr = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) / rMax;
+                    var v = raw[y * w + x] - o.Black;
+                    raw[y * w + x] = (ushort)Math.Clamp(Math.Round(o.Black + v * (1 - (1 - fall[c]) * rr * rr)), 0, o.White);
+                }
+            }
+        }
+
+        byte[]? list3 = null, list2 = null;
+        if (o.Vignette < 1 && o.WriteGainMap)
+        {
+            if (o.GainMapInList2)
+            {
+                // je Bayer-Stelle eine Karte (Top/Left 0/1, Abstand 2), Koordinaten der aktiven Fläche
+                list2 = OpcodeList([GainMap(w, h, o.Vignette, 0, 0, 0, 1, 2), GainMap(w, h, o.Vignette, 0, 1, 0, 1, 2), GainMap(w, h, o.Vignette, 1, 0, 0, 1, 2), GainMap(w, h, o.Vignette, 1, 1, 0, 1, 2)]);
+            }
+            else
+            {
+                list3 = GainMapOpcode(w, h, o.Vignette);
+            }
+        }
+
+        if (o.PlaneVignette is { } planes)
+        {
+            list3 = OpcodeList([GainMap(w, h, planes.R, 0, 0, 0, 1, 1), GainMap(w, h, planes.G, 0, 0, 1, 1, 1), GainMap(w, h, planes.B, 0, 0, 2, 1, 1)]);
+        }
+
+        if (o.ActiveOffset is { Top: > 0 } or { Left: > 0 })
+        {
+            // Rohbild mit Rand: aktive Fläche ab (Top, Left), der Rand schwarz
+            int top = o.ActiveOffset.Top, left = o.ActiveOffset.Left, rw = w + left, rh = h + top;
+            var padded = new ushort[rw * rh];
+            Array.Fill(padded, (ushort)o.Black);
+            for (var y = 0; y < h; y++)
+            {
+                Array.Copy(raw, y * w, padded, (y + top) * rw + left, w);
+            }
+
+            WriteFile(path, rw, rh, padded, neutral, list3, o, list2, (top, left, h, w));
+            return;
+        }
+
+        WriteFile(path, w, h, raw, neutral, list3, o, list2);
+    }
+
+    /// <summary>Eine GainMap (9 × 9, eine Ebene) als Opcode-Daten: Kehrwert einer Vignettierung, Fläche ab (top, left) mit Abstand.</summary>
+    private static byte[] GainMap(int w, int h, double vignette, int top, int left, int plane, int planes, int pitch)
+    {
+        const int n = 9;
+        var data = new byte[76 + n * n * 4];
+        void U(int at, uint v) => BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(at), v);
+        void D(int at, double v) => BinaryPrimitives.WriteDoubleBigEndian(data.AsSpan(at), v);
+        U(0, (uint)top);
+        U(4, (uint)left);
+        U(8, (uint)h);
+        U(12, (uint)w);
+        U(16, (uint)plane);
+        U(20, (uint)planes);
+        U(24, (uint)pitch);
+        U(28, (uint)pitch);
+        U(32, n);
+        U(36, n);
+        D(40, 1.0 / (n - 1));
+        D(48, 1.0 / (n - 1));
+        D(56, 0);
+        D(64, 0);
+        U(72, 1);
+        double cx = (w - 1) / 2.0, cy = (h - 1) / 2.0, rMax = Math.Sqrt(cx * cx + cy * cy);
+        for (var i = 0; i < n; i++)
+        {
+            for (var j = 0; j < n; j++)
+            {
+                double y = i / (double)(n - 1) * h - 0.5, x = j / (double)(n - 1) * w - 0.5;
+                var rr = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) / rMax;
+                BinaryPrimitives.WriteSingleBigEndian(data.AsSpan(76 + (i * n + j) * 4), (float)(1 / (1 - (1 - vignette) * rr * rr)));
+            }
+        }
+
+        return data;
+    }
+
+    /// <summary>Opcode-Liste aus GainMaps (Opcode 9).</summary>
+    private static byte[] OpcodeList(IReadOnlyList<byte[]> maps)
+    {
+        using var ms = new MemoryStream();
+        var head = new byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(head, (uint)maps.Count);
+        ms.Write(head);
+        foreach (var data in maps)
+        {
+            var op = new byte[16];
+            BinaryPrimitives.WriteUInt32BigEndian(op, 9);
+            BinaryPrimitives.WriteUInt32BigEndian(op.AsSpan(4), 0x01030000);
+            BinaryPrimitives.WriteUInt32BigEndian(op.AsSpan(8), 0);
+            BinaryPrimitives.WriteUInt32BigEndian(op.AsSpan(12), (uint)data.Length);
+            ms.Write(op);
+            ms.Write(data);
+        }
+
+        return ms.ToArray();
     }
 
     private static double Dot(double[] m, int row, double[] v) => m[row] * v[0] + m[row + 1] * v[1] + m[row + 2] * v[2];
@@ -169,7 +309,8 @@ internal static class SyntheticDng
 
     private sealed record Tag(ushort Id, ushort Type, uint Count, byte[] Value);
 
-    private static void WriteFile(string path, int w, int h, ushort[] raw, double[] neutral, byte[]? opcodes, Options o)
+    private static void WriteFile(string path, int w, int h, ushort[] raw, double[] neutral, byte[]? opcodes, Options o, byte[]? list2 = null,
+        (int Top, int Left, int Height, int Width)? active = null)
     {
         var little = !o.BigEndian;
         using var ms = new MemoryStream();
@@ -184,7 +325,14 @@ internal static class SyntheticDng
         var rawOffset = ms.Position;
         foreach (var v in raw)
         {
-            Write16(ms, v, little);
+            if (o.EightBitLinearized)
+            {
+                ms.WriteByte((byte)Math.Clamp(Math.Round(Math.Sqrt(v / 65535.0) * 255), 0, 255));
+            }
+            else
+            {
+                Write16(ms, v, little);
+            }
         }
 
         var exifOffset = ms.Position + (ms.Position % 2);
@@ -223,27 +371,38 @@ internal static class SyntheticDng
         var tags = new List<Tag>
         {
             Long(254, 0, little),
-            Long(256, (uint)w, little),
+            Long(256, o.CorruptRawWidth ?? (uint)w, little),
             Long(257, (uint)h, little),
-            Short(258, 16, little),
+            Short(258, (ushort)(o.EightBitLinearized ? 8 : 16), little),
             Short(259, o.Compression, little),
             Short(262, 32803, little),
             Long(273, (uint)rawOffset, little),
             Short(277, 1, little),
             Long(278, (uint)h, little),
-            Long(279, (uint)(w * h * 2), little),
+            Long(279, (uint)(w * h * (o.EightBitLinearized ? 1 : 2)), little),
             Short(284, 1, little),
             new(33421, 3, 2, Shorts(little, 2, 2)),
-            new(33422, 1, 4, [0, 1, 1, 2]),
+            new(33422, 1, 4, [.. (o.Cfa ?? [0, 1, 1, 2]).Select(c => (byte)c)]),
             new(50710, 1, 3, [0, 1, 2]),
             Short(50711, 1, little),
             new(50713, 3, 2, Shorts(little, 2, 2)),
             new(50714, 4, 4, Longs(little, (uint)o.Black, (uint)o.Black, (uint)o.Black, (uint)o.Black)),
             Long(50717, (uint)o.White, little),
             new(50719, 4, 2, Longs(little, (uint)cropX, (uint)cropX)),
-            new(50720, 4, 2, Longs(little, (uint)(w - 2 * cropX), (uint)(h - 2 * cropX))),
-            new(50829, 4, 4, Longs(little, 0, 0, (uint)h, (uint)w)),
+            new(50720, 4, 2, Longs(little, (uint)((active?.Width ?? w) - 2 * cropX), (uint)((active?.Height ?? h) - 2 * cropX))),
+            new(50829, 4, 4, active is { } a ? Longs(little, (uint)a.Top, (uint)a.Left, (uint)(a.Top + a.Height), (uint)(a.Left + a.Width)) : Longs(little, 0, 0, (uint)h, (uint)w)),
         };
+        if (list2 is not null)
+        {
+            tags.Add(new Tag(51009, 7, (uint)list2.Length, list2));
+        }
+
+        if (o.EightBitLinearized)
+        {
+            // 8 bit gespeichert als Quadratwurzel, die Tabelle quadriert zurück auf 16 bit
+            tags.Add(new Tag(50712, 3, 256, Shorts(little, [.. Enumerable.Range(0, 256).Select(i => (ushort)Math.Round(i / 255.0 * (i / 255.0) * 65535))])));
+        }
+
         if (opcodes is not null)
         {
             tags.Add(new Tag(51022, 7, (uint)opcodes.Length, opcodes));
